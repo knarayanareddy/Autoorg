@@ -20,6 +20,18 @@ beforeAll(async () => {
   // Registers `web.fetch` against the TEST database (register() writes
   // tool_definitions at module load, so the import must be dynamic).
   await import('../src/tools/manifests/web-fetch.ts');
+  const { z } = await import('zod');
+  const { toolRegistry } = await import('../src/tools/registry.ts');
+  toolRegistry.register({
+    name: 'test.echo',
+    displayName: 'Test Echo',
+    capabilityClass: 'transform',
+    description: 'Echo input for tool-runner tests',
+    inputSchema: z.object({ text: z.string() }),
+    outputSchema: z.object({ summary: z.string() }),
+    defaultTimeoutMs: 1000,
+    execute: async (input: { text: string }) => ({ summary: `echo:${input.text}`, output: input }),
+  });
   runner = new ToolRunner(RUN_ID);
 });
 
@@ -165,6 +177,76 @@ describe('policy-mandated approval', () => {
       db.close();
       expect(row?.status).toBe('pending_approval');
       expect(approval?.status).toBe('pending');
+    } finally {
+      for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
+    }
+  });
+
+  it('resumes the exact approved tool call and does not ask for approval again', async () => {
+    const { handleApprovalDecision } = await import('../src/api/approval-routes.ts');
+    const keys = ['FEATURE_POLICY_ENGINE', 'FEATURE_TOOL_USE', 'FEATURE_UNSAFE_ACTION_DETECTOR', 'FEATURE_CONSTITUTION_LOCK'];
+    const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    process.env.FEATURE_POLICY_ENGINE = '1';
+    process.env.FEATURE_TOOL_USE = '0';
+    process.env.FEATURE_UNSAFE_ACTION_DETECTOR = '0';
+    process.env.FEATURE_CONSTITUTION_LOCK = '0';
+    const ctx = { runId: RUN_ID, cycleNumber: 101, role: 'CEO' as const };
+    try {
+      await expect(runner.run('test.echo', { text: 'resume' }, ctx)).rejects.toThrow(/requires approval/i);
+      const db = getDb();
+      const row = db.query(`SELECT id, status, approval_id FROM action_ledger WHERE run_id = ? AND cycle_number = 101 AND target_ref = 'test.echo' ORDER BY created_at DESC LIMIT 1`).get(RUN_ID) as { id: string; status: string; approval_id: string } | null;
+      db.close();
+      expect(row?.status).toBe('pending_approval');
+
+      const decision = await handleApprovalDecision({ id: row!.approval_id, action: 'approve' });
+      expect(decision.status).toBe(200);
+
+      const db2 = getDb();
+      const approved = db2.query(`SELECT status FROM action_ledger WHERE id = ?`).get(row!.id) as { status: string } | null;
+      db2.close();
+      expect(approved?.status).toBe('approved');
+
+      const before = executionCount();
+      const result = await runner.run('test.echo', { text: 'resume' }, ctx);
+      expect(result.result.summary).toBe('echo:resume');
+      expect(executionCount()).toBe(before + 1);
+
+      const db3 = getDb();
+      const applied = db3.query(`SELECT status FROM action_ledger WHERE id = ?`).get(row!.id) as { status: string } | null;
+      const approvals = db3.query(`SELECT COUNT(*) AS n FROM approvals WHERE run_id = ? AND cycle_number = 101 AND subject = ?`).get(RUN_ID, row!.id) as { n: number };
+      db3.close();
+      expect(applied?.status).toBe('applied');
+      expect(approvals.n).toBe(1);
+    } finally {
+      for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
+    }
+  });
+
+  it('re-holds a rejected action instead of resuming it', async () => {
+    const { handleApprovalDecision } = await import('../src/api/approval-routes.ts');
+    const keys = ['FEATURE_POLICY_ENGINE', 'FEATURE_TOOL_USE', 'FEATURE_UNSAFE_ACTION_DETECTOR', 'FEATURE_CONSTITUTION_LOCK'];
+    const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    process.env.FEATURE_POLICY_ENGINE = '1';
+    process.env.FEATURE_TOOL_USE = '0';
+    process.env.FEATURE_UNSAFE_ACTION_DETECTOR = '0';
+    process.env.FEATURE_CONSTITUTION_LOCK = '0';
+    const ctx = { runId: RUN_ID, cycleNumber: 102, role: 'CEO' as const };
+    try {
+      await expect(runner.run('test.echo', { text: 'reject' }, ctx)).rejects.toThrow(/requires approval/i);
+      const db = getDb();
+      const row = db.query(`SELECT id, approval_id FROM action_ledger WHERE run_id = ? AND cycle_number = 102 AND target_ref = 'test.echo' ORDER BY created_at DESC LIMIT 1`).get(RUN_ID) as { id: string; approval_id: string } | null;
+      db.close();
+      const decision = await handleApprovalDecision({ id: row!.approval_id, action: 'reject' });
+      expect(decision.status).toBe(200);
+      const before = executionCount();
+      await expect(runner.run('test.echo', { text: 'reject' }, ctx)).rejects.toThrow(/requires approval/i);
+      expect(executionCount()).toBe(before);
+      const db2 = getDb();
+      const status = db2.query(`SELECT status FROM action_ledger WHERE id = ?`).get(row!.id) as { status: string } | null;
+      const approvals = db2.query(`SELECT COUNT(*) AS n FROM approvals WHERE run_id = ? AND cycle_number = 102`).get(RUN_ID) as { n: number };
+      db2.close();
+      expect(status?.status).toBe('failed');
+      expect(approvals.n).toBe(2);
     } finally {
       for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
     }

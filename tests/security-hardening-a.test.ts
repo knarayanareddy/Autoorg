@@ -237,6 +237,32 @@ describe('artifact signing HMAC and run scoping', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('marks legacy manifests and accepts re-signed artifacts', async () => {
+    const secret = 'hardening-signing-secret';
+    process.env.AUTOORG_SIGNING_SECRET = secret;
+    const signer = new ArtifactSigner();
+    const dir = mkdtempSync(path.join(tmpdir(), 'autoorg-sec-legacy-'));
+    try {
+      const file = path.join(dir, 'legacy.md');
+      writeFileSync(file, 'legacy content');
+      const digest = createHash('sha256').update('legacy content').digest('hex');
+      const legacySignature = createHash('sha256').update(digest + secret).digest('hex');
+      const db = getDb();
+      db.prepare(`INSERT INTO artifact_manifests (id, run_id, artifact_path, artifact_kind, sha256, signature) VALUES ('am_legacy', 'run_legacy', ?, 'report', ?, ?)`)
+        .run(file, digest, legacySignature);
+      db.close();
+
+      const legacyVerdict = await signer.verifyFile(file, 'run_legacy');
+      expect(legacyVerdict.ok).toBe(false);
+      expect(legacyVerdict.reason).toMatch(/Legacy signature scheme/);
+
+      await signer.signFile({ runId: 'run_legacy', artifactPath: file, artifactKind: 'report' });
+      expect((await signer.verifyFile(file, 'run_legacy')).ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('additional redaction detectors', () => {

@@ -47,6 +47,20 @@ describe('dashboard summary fields', () => {
     expect(summary!.run.mission_summary).toBe('Build the thing');
     expect(summary!.run.latest_output_text).toBe('Latest committed output body');
   });
+
+  it('does not read the live workspace output for a different run', () => {
+    const runId = 'run_dash_scoped';
+    const db = getDb();
+    db.prepare(`INSERT INTO runs (id, org_md_hash, status, config_json) VALUES (?, ?, 'completed', ?)`)
+      .run(runId, 'hash', JSON.stringify({ mission: 'Scoped mission', seedMaterial: '' }));
+    db.prepare(`INSERT INTO cycles (id, run_id, cycle_number, decision, proposal_path, proposal_summary) VALUES (?, ?, 1, 'REVERT', NULL, 'Only the summary exists')`)
+      .run('cyc_dash_scoped', runId);
+    db.close();
+
+    const summary = getDashboardSummary(runId);
+    expect(summary).not.toBeNull();
+    expect(summary!.run.latest_output_text).toBe('Only the summary exists');
+  });
 });
 
 describe('learning release gate', () => {

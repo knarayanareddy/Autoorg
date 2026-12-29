@@ -39,6 +39,9 @@ interface ColumnSpec {
 }
 
 const ADDED_COLUMNS: ColumnSpec[] = [
+  // 004 — signing scheme version for artifact manifests.
+  { table: 'artifact_manifests', column: 'signature_version', ddl: "TEXT NOT NULL DEFAULT 'legacy-sha256'" },
+
   // 002 reconciliation — tables that predate the code that uses them.
   { table: 'benchmark_runs', column: 'orchestrator_version', ddl: 'TEXT' },
   { table: 'benchmark_runs', column: 'constitution_variant', ddl: "TEXT NOT NULL DEFAULT 'default'" },

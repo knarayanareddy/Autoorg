@@ -43,12 +43,24 @@ export class ApprovalGate {
   approve(id: string, decidedBy: string = 'human'): boolean {
     const db = getDb();
     try {
-      const result = db.prepare(`
-        UPDATE approvals
-        SET status='approved', decided_at=datetime('now'), decided_by=?
-        WHERE id=? AND status='pending'
-      `).run(decidedBy, id);
-      return result.changes > 0;
+      // Mark the approval and any action it holds in one transaction so a
+      // policy-held tool action becomes resumable as soon as it is approved.
+      const approveTx = db.transaction(() => {
+        const result = db.prepare(`
+          UPDATE approvals
+          SET status='approved', decided_at=datetime('now'), decided_by=?
+          WHERE id=? AND status='pending'
+        `).run(decidedBy, id);
+        if (result.changes > 0) {
+          db.prepare(`
+            UPDATE action_ledger
+            SET status='approved'
+            WHERE approval_id=? AND status='pending_approval'
+          `).run(id);
+        }
+        return result.changes > 0;
+      });
+      return approveTx.immediate();
     } finally {
       db.close();
     }
@@ -72,6 +84,11 @@ export class ApprovalGate {
             SET status='rejected', error_text=?
             WHERE approval_id=? AND status='staged'
           `).run('approval rejected', id);
+          db.prepare(`
+            UPDATE action_ledger
+            SET status='failed', output_json=?
+            WHERE approval_id=? AND status='pending_approval'
+          `).run(JSON.stringify({ error: 'approval rejected' }), id);
         }
         return result.changes > 0;
       });

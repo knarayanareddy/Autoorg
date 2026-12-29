@@ -249,17 +249,16 @@ export interface DashboardSummary {
 }
 
 function readLatestOutput(latestCycle: CycleRow | null): string {
-  const candidates = [
-    latestCycle?.proposal_path ?? '',
-    './workspace/current_output.md',
-  ].filter(Boolean);
-  for (const candidate of candidates) {
+  // Scope to this run only. Never fall back to the live
+  // ./workspace/current_output.md, which belongs to whichever run is active now.
+  const proposalPath = latestCycle?.proposal_path;
+  if (proposalPath) {
     try {
-      if (existsSync(candidate)) {
-        const text = readFileSync(candidate, 'utf8');
+      if (existsSync(proposalPath)) {
+        const text = readFileSync(proposalPath, 'utf8');
         if (text.trim()) return text;
       }
-    } catch { /* unreadable file — try the next source */ }
+    } catch { /* unreadable file — fall back to the run summary below */ }
   }
   return latestCycle?.proposal_summary ?? '';
 }

@@ -34,6 +34,9 @@ export function assertSigningConfigured(): void {
  * construction was `sha256(digest + secret)`, a plain hash vulnerable to
  * length-extension and key-recovery attacks.
  */
+export const SIGNATURE_VERSION = 'hmac-sha256-v1';
+export const LEGACY_SIGNATURE_VERSION = 'legacy-sha256';
+
 function signDigest(digest: string): string {
   return createHmac('sha256', signingSecret()).update(digest).digest('hex');
 }
@@ -59,8 +62,8 @@ export class ArtifactSigner {
     const db = getDb();
     db.prepare(`
       INSERT INTO artifact_manifests
-      (id, run_id, action_id, artifact_path, artifact_kind, mime_type, bytes, sha256, parent_sha256, signature, signer, immutable)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      (id, run_id, action_id, artifact_path, artifact_kind, mime_type, bytes, sha256, parent_sha256, signature, signature_version, signer, immutable)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
     `).run(
       `am_${nanoid(10)}`,
       opts.runId,
@@ -72,6 +75,7 @@ export class ArtifactSigner {
       digest,
       opts.parentSha256 ?? null,
       signature,
+      SIGNATURE_VERSION,
       process.env.AUTOORG_INSTANCE_NAME ?? 'default-instance'
     );
     db.close();
@@ -90,24 +94,30 @@ export class ArtifactSigner {
     const db = getDb();
     const row = (runId
       ? db.prepare(`
-          SELECT sha256, signature
+          SELECT sha256, signature, signature_version
           FROM artifact_manifests
           WHERE artifact_path = ? AND run_id = ?
           ORDER BY created_at DESC, rowid DESC
           LIMIT 1
         `).get(artifactPath, runId)
       : db.prepare(`
-          SELECT sha256, signature
+          SELECT sha256, signature, signature_version
           FROM artifact_manifests
           WHERE artifact_path = ?
           ORDER BY created_at DESC, rowid DESC
           LIMIT 1
         `).get(artifactPath)) as
-      | { sha256: string; signature: string }
+      | { sha256: string; signature: string; signature_version: string }
       | undefined;
     db.close();
 
     if (!row) return { ok: false, reason: 'No manifest found' };
+    if (row.signature_version !== SIGNATURE_VERSION) {
+      return {
+        ok: false,
+        reason: 'Legacy signature scheme; re-sign this artifact with ArtifactSigner.signFile()',
+      };
+    }
 
     const digestMatches = safeEqualHex(row.sha256, digest);
     const signatureMatches = safeEqualHex(row.signature, signDigest(digest));
