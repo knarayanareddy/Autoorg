@@ -9,8 +9,9 @@ export default function WorkspacesPage() {
 
   useEffect(() => {
     apiFetch('/api/platform/workspaces')
-      .then(res => res.json())
-      .then(setWorkspaces);
+      .then(res => (res.ok ? res.json() : []))
+      .then(data => setWorkspaces(Array.isArray(data) ? data : []))
+      .catch(() => setWorkspaces([]));
   }, []);
 
   return (
@@ -59,7 +60,7 @@ export default function WorkspacesPage() {
                   </div>
                 </td>
                 <td className="px-6 py-4 text-sm text-gray-500">
-                  {new Date(ws.created_at).toLocaleDateString()}
+                  {ws.created_at ? new Date(ws.created_at).toLocaleDateString() : '—'}
                 </td>
               </tr>
             ))}

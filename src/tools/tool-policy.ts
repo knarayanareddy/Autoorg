@@ -86,9 +86,9 @@ export class ToolPolicy {
 
       const row = rows[0];
       if (!row) {
-        // Does this role have ANY policy for this run? If it does, the absence
-        // of a row for this tool is a deliberate denial. If it has none at all,
-        // policies were never seeded and we decline to lock the role out.
+        // Fail closed: an unseeded role or a missing row never grants a tool.
+        // The old fallback allowed every tool (including sandbox.exec) when a
+        // role had no rows at all.
         const roleHasPolicy = db.prepare(
           `SELECT 1 AS present FROM tool_policies WHERE run_id = ? AND role = ? LIMIT 1`
         ).get(this.runId, opts.role) as { present: number } | undefined;
@@ -101,9 +101,9 @@ export class ToolPolicy {
           };
         }
         return {
-          allowed: true,
+          allowed: false,
           hasPolicy: false,
-          reason: `No tool policies seeded for role ${opts.role}; deferring to policy engine`,
+          reason: `No tool policies seeded for role ${opts.role}; denying tool "${opts.toolName}" by default`,
         };
       }
 

@@ -42,6 +42,14 @@ export class AutoOrgClient {
   }
 
   async listWorkspaces() {
-    return this.request('/api/workspaces');
+    return this.request('/api/platform/workspaces');
+  }
+
+  async createWorkspace(input: { slug: string; displayName: string; isolationMode?: string }) {
+    return this.request('/api/platform/workspaces', {
+      slug: input.slug,
+      displayName: input.displayName,
+      isolationMode: input.isolationMode || 'directory',
+    });
   }
 }

@@ -19,11 +19,10 @@ export default function PortfolioPage() {
 
   useEffect(() => {
     apiFetch('/api/portfolio/runs')
-      .then(res => res.json())
-      .then(data => {
-        setRuns(data);
-        setLoading(false);
-      });
+      .then(res => (res.ok ? res.json() : []))
+      .then(data => { setRuns(Array.isArray(data) ? data : []); })
+      .catch(() => setRuns([]))
+      .finally(() => setLoading(false));
   }, []);
 
   return (
@@ -70,7 +69,7 @@ export default function PortfolioPage() {
             {runs.map((run) => (
               <tr key={run.id} className="hover:bg-white/5 transition-colors cursor-pointer">
                 <td className="px-6 py-4">
-                  <div className="font-bold text-white">{run.mission_summary}</div>
+                  <div className="font-bold text-white">{run.mission_summary || 'Untitled portfolio mission'}</div>
                   <div className="text-[10px] text-gray-500 font-mono">{run.id}</div>
                 </td>
                 <td className="px-6 py-4">
@@ -78,11 +77,11 @@ export default function PortfolioPage() {
                     <div className="flex-1 h-2 bg-white/5 rounded-full overflow-hidden">
                       <div 
                         className="h-full bg-purple-500" 
-                        style={{ width: `${( (run.initial_budget_usd - run.remaining_budget_usd) / run.initial_budget_usd ) * 100}%` }}
+                        style={{ width: `${run.initial_budget_usd > 0 ? Math.min(100, Math.max(0, ((run.initial_budget_usd - run.remaining_budget_usd) / run.initial_budget_usd) * 100)) : 0}%` }}
                       ></div>
                     </div>
                     <span className="text-xs text-gray-400 font-mono">
-                      ${(run.initial_budget_usd - run.remaining_budget_usd).toFixed(2)} / ${run.initial_budget_usd.toFixed(0)}
+                      ${((Number(run.initial_budget_usd) || 0) - (Number(run.remaining_budget_usd) || 0)).toFixed(2)} / ${(Number(run.initial_budget_usd) || 0).toFixed(0)}
                     </span>
                   </div>
                 </td>
@@ -96,7 +95,7 @@ export default function PortfolioPage() {
                    </span>
                 </td>
                 <td className="px-6 py-4 text-right text-gray-400 font-mono text-[11px]">
-                  {new Date(run.created_at).toLocaleString()}
+                  {run.created_at ? new Date(run.created_at).toLocaleString() : '—'}
                 </td>
               </tr>
             ))}

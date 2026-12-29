@@ -36,6 +36,10 @@ artifacts/approvals/
 # ── Errors from a literal "~" bun cache path (see bunfig.toml) ──────
 ~/
 
+# ── Python bytecode ────────────────────────────────────────────────
+__pycache__/
+*.pyc
+
 # ── OS noise ────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db

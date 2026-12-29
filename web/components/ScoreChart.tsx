@@ -19,7 +19,7 @@ export function ScoreChart({ data, width = 600, height = 180 }: ScoreChartProps)
   const ref = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    if (!ref.current || data.length === 0) return;
+    if (!ref.current || !Array.isArray(data) || data.length === 0) return;
 
     const svg    = d3.select(ref.current);
     const margin = { top: 16, right: 16, bottom: 32, left: 48 };

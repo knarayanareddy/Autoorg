@@ -13,6 +13,22 @@ const GraphVisualization = dynamic(() => import('@/components/GraphVisualization
 
 type TabType = 'overview' | 'security' | 'logistics' | 'graph';
 
+function safeJson<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw) return fallback;
+  try { return JSON.parse(raw) as T; } catch { return fallback; }
+}
+
+async function fetchJson(url: string, fallback: any) {
+  try {
+    const res = await apiFetch(url);
+    if (!res.ok) return fallback;
+    const data = await res.json();
+    return data ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function RunDetailPage() {
   const params = useParams();
   const runId = params.id as string;
@@ -26,13 +42,17 @@ export default function RunDetailPage() {
 
   useEffect(() => {
     // Polling for run data
-    const interval = setInterval(() => {
-      apiFetch(`/api/runs/${runId}`).then(res => res.json()).then(setData);
-      apiFetch(`/api/runs/${runId}/pivots`).then(res => res.json()).then(setPivots);
-      apiFetch(`/api/runs/${runId}/debt`).then(res => res.json()).then(setDebt);
-      apiFetch(`/api/runs/${runId}/costs`).then(res => res.json()).then(setCosts);
-      apiFetch(`/api/runs/${runId}/graph`).then(res => res.json()).then(setGraphData);
-    }, 3000);
+    const load = () => {
+      fetchJson(`/api/runs/${runId}`, null).then(setData);
+      fetchJson(`/api/runs/${runId}/pivots`, []).then(v => setPivots(Array.isArray(v) ? v : []));
+      fetchJson(`/api/runs/${runId}/debt`, []).then(v => setDebt(Array.isArray(v) ? v : []));
+      fetchJson(`/api/runs/${runId}/costs`, []).then(v => setCosts(Array.isArray(v) ? v : []));
+      fetchJson(`/api/runs/${runId}/graph`, { nodes: [], links: [] }).then(v =>
+        setGraphData(Array.isArray(v?.nodes) && Array.isArray(v?.links) ? v : { nodes: [], links: [] })
+      );
+    };
+    load();
+    const interval = setInterval(load, 3000);
     return () => clearInterval(interval);
   }, [runId]);
 
@@ -50,15 +70,19 @@ export default function RunDetailPage() {
   };
 
   if (!data) return <div className="p-12 text-center text-gray-500 italic">Initializing mission data...</div>;
+  if (!data.run) return <div className="p-12 text-center text-gray-500 italic">Run not found.</div>;
 
+  const run = data.run;
+  const missionSummary = typeof run.mission_summary === 'string' && run.mission_summary.trim() ? run.mission_summary.trim() : 'Untitled mission';
   const latestDebt = debt[0];
   const pendingPivots = pivots.filter(p => p.approval_status === 'pending');
+  const debtBottlenecks = Array.isArray(safeJson<any[]>(latestDebt?.bottlenecks_json, [])) ? safeJson<any[]>(latestDebt?.bottlenecks_json, []) : [];
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
       <header className="flex justify-between items-start">
         <div>
-          <h1 className="text-3xl font-bold text-white tracking-tight">{data.run.mission_summary.slice(0, 80)}...</h1>
+          <h1 className="text-3xl font-bold text-white tracking-tight">{missionSummary.slice(0, 80)}{missionSummary.length > 80 ? '...' : ''}</h1>
           <p className="text-gray-400 text-sm mt-1">Run ID: <span className="font-mono text-cyan-400">{runId}</span></p>
         </div>
         <div className="flex gap-4">
@@ -119,7 +143,7 @@ export default function RunDetailPage() {
                 </div>
               </div>
             </div>
-            <p className="text-[10px] text-gray-500 italic leading-relaxed">System weighting adjusted for Cycle {data.run.total_cycles + 1}.</p>
+            <p className="text-[10px] text-gray-500 italic leading-relaxed">System weighting adjusted for Cycle {(run.total_cycles ?? 0) + 1}.</p>
           </section>
 
           <CostBreakdown data={costs} />
@@ -129,7 +153,7 @@ export default function RunDetailPage() {
                <h2 className="text-xs font-bold text-orange-400 uppercase tracking-widest mb-4">Process Debt Audit</h2>
                <p className="text-sm text-gray-300 italic mb-4 leading-relaxed">"{latestDebt.critique_md}"</p>
                <div className="space-y-3">
-                 {JSON.parse(latestDebt.bottlenecks_json).map((b: any, i: number) => (
+                 {debtBottlenecks.map((b: any, i: number) => (
                    <div key={i} className="text-xs bg-orange-500/10 p-2 rounded-lg">
                      <span className="text-orange-400 font-bold uppercase">{b.agent}:</span> <span className="text-gray-400">{b.issue}</span>
                    </div>
@@ -150,7 +174,7 @@ export default function RunDetailPage() {
                 <h2 className="text-xs font-bold text-gray-500 uppercase tracking-widest mb-8">Latest Organizational Output</h2>
                 <div className="prose prose-invert prose-sm max-w-none">
                    <pre className="whitespace-pre-wrap font-sans text-gray-200 text-base leading-relaxed">
-                     {data.run.latest_output_text || "Autonomous organization is formalizing mission parameters..."}
+                     {run.latest_output_text || "Autonomous organization is formalizing mission parameters..."}
                    </pre>
                 </div>
               </div>
@@ -179,7 +203,7 @@ export default function RunDetailPage() {
                            <span className="text-gray-300 font-bold uppercase tracking-tighter">{p.approval_status}</span>
                         </td>
                         <td className="px-6 py-4 text-gray-400 leading-relaxed max-w-md">
-                           {JSON.parse(p.reasoning_json).reasoning}
+                           {safeJson<any>(p.reasoning_json, {}).reasoning ?? ''}
                         </td>
                       </tr>
                     ))}
@@ -197,7 +221,7 @@ export default function RunDetailPage() {
                      <h3 className="text-xs font-bold text-gray-500 uppercase tracking-widest mb-4">Provenance Verification</h3>
                      <p className="text-xs text-gray-400 mb-4">All artifacts in this run are SHA-256 hashed and linked back to the originating agent session.</p>
                      <div className="p-4 bg-black/40 rounded-xl border border-white/5 font-mono text-[10px] text-cyan-400/70">
-                        GENESIS_ORG_MD: {data.run.org_md_hash.slice(0, 32)}...
+                        GENESIS_ORG_MD: {typeof run.org_md_hash === 'string' ? `${run.org_md_hash.slice(0, 32)}...` : 'unavailable'}
                      </div>
                   </div>
                   <div className="bg-white/5 p-6 rounded-2xl border border-white/10">
@@ -225,7 +249,7 @@ export default function RunDetailPage() {
             <div className="animate-in fade-in zoom-in-95 duration-500">
                <div className="mb-4 flex items-center justify-between">
                   <h3 className="text-sm font-bold text-white">Semantic Knowledge Graph</h3>
-                  <span className="text-[10px] text-gray-500 uppercase">Fact Density: {graphData.nodes.length} entities / {graphData.links.length} relations</span>
+                  <span className="text-[10px] text-gray-500 uppercase">Fact Density: {(graphData.nodes ?? []).length} entities / {(graphData.links ?? []).length} relations</span>
                </div>
                <GraphVisualization data={graphData} />
             </div>

@@ -1,6 +1,6 @@
 import { getDb } from '@/db/migrate.js';
 import { LearningOrchestrator } from '@/learning/learning-orchestrator.js';
-import { ReleaseGate } from '@/learning/release-gate.js';
+import { ReleaseGate, ReleaseGateError } from '@/learning/release-gate.js';
 
 export async function handleLearningRoutes(url: URL, req: Request) {
   const method = req.method;
@@ -29,8 +29,17 @@ export async function handleLearningRoutes(url: URL, req: Request) {
   if (url.pathname.startsWith('/api/learning/proposals/') && url.pathname.endsWith('/release') && method === 'POST') {
     const proposalId = url.pathname.split('/')[4];
     const gate = new ReleaseGate();
-    const result = await gate.release(proposalId);
-    return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+    try {
+      const result = await gate.release(proposalId);
+      return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+    } catch (err) {
+      const status = err instanceof ReleaseGateError ? err.status : 500;
+      const error = err instanceof Error ? err.message : 'Release failed';
+      return new Response(JSON.stringify({ error }), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
   }
 
   return null;

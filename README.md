@@ -149,6 +149,17 @@ not forwarded headers, so clients behind one proxy share a limit; enforce
 per-client throttling at a trusted proxy if needed. The in-memory limiter resets
 on restart and is not shared between processes.
 
+### Artifact signing versions
+
+Artifact manifests record a `signature_version`. New signatures use
+`hmac-sha256-v1` (HMAC-SHA256 over the SHA-256 content digest, keyed by
+`AUTOORG_SIGNING_SECRET`). Manifests created by older releases are marked
+`legacy-sha256`; they used `sha256(digest + secret)`, which is no longer
+accepted. Verification reports `Legacy signature scheme; re-sign this artifact`
+for those rows. Re-sign each old artifact with `ArtifactSigner.signFile()` using
+the same run and path; verification uses the newest manifest for that path and
+run. Re-sign artifacts you still need to verify before rotating the signing key.
+
 ### Transcript and search privacy
 
 By default, new transcript entries retain operational metadata but omit prompt,
@@ -253,13 +264,16 @@ controlled and encrypted at rest as defense in depth.
 
 ### Development
 ```bash
-bun run typecheck   # tsc --noEmit
-bun run test:ci     # unit tests
-bun run build       # bundle CLI + API
+bun run typecheck          # tsc --noEmit
+bun run db:migrate         # create/upgrade the local database
+bun run db:migrate --verify
+bun run test:ci            # unit tests
+bun run build              # bundle CLI + API
 bun run lint
-bun run security    # secrets, tracked build output, route-auth checks
-bun run audit       # root dependencies; also audit web/ separately in CI
-bun run api         # dashboard API on :3001
+bun run security           # secrets, tracked build output, route-auth checks
+bun run audit              # root dependencies; also audit web/ separately in CI
+bun run api                # dashboard API on :3001
+bun run smoke              # authenticated smoke test against :3001
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the schema-change and testing

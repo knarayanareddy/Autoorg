@@ -5,6 +5,7 @@
  * No raw SQL strings scattered across the codebase.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
 import { getDb } from '@/db/migrate.js';
 import { sanitizeRunConfig } from '@/runtime/run-config.js';
 import { transcriptContentEnabled, OMITTED_TRANSCRIPT_CONTENT } from '@/runtime/transcript-privacy.js';
@@ -20,12 +21,28 @@ export interface RunRow {
   started_at:    string;
   ended_at:      string | null;
   stop_reason:   string | null;
+  org_md_path?:  string;
   config_json:   string;
+  /** Derived from config_json; not a column on `runs`. */
+  mission_summary?: string;
+  /** Derived from the latest proposal/output; not a column on `runs`. */
+  latest_output_text?: string;
 }
 
 function safeRunRow(row: RunRow): RunRow {
-  try { return { ...row, config_json: JSON.stringify(sanitizeRunConfig(JSON.parse(row.config_json))) }; }
-  catch { return { ...row, config_json: '{}' }; }
+  let config: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(row.config_json);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      config = sanitizeRunConfig(parsed) as Record<string, unknown>;
+    }
+  } catch { config = {}; }
+  const mission = typeof config.mission === 'string' ? config.mission.trim() : '';
+  return {
+    ...row,
+    config_json: JSON.stringify(config),
+    mission_summary: mission || `Run ${row.id}`,
+  };
 }
 
 export function getRun(runId: string): RunRow | null {
@@ -66,6 +83,7 @@ export interface CycleRow {
   tokens_used:         number | null;
   git_commit_hash:     string | null;
   dream_ran:           number;
+  proposal_path?:      string | null;
   proposal_summary:    string | null;
   started_at:          string;
   ended_at:            string | null;
@@ -230,6 +248,21 @@ export interface DashboardSummary {
   latestCycle: CycleRow | null;
 }
 
+function readLatestOutput(latestCycle: CycleRow | null): string {
+  // Scope to this run only. Never fall back to the live
+  // ./workspace/current_output.md, which belongs to whichever run is active now.
+  const proposalPath = latestCycle?.proposal_path;
+  if (proposalPath) {
+    try {
+      if (existsSync(proposalPath)) {
+        const text = readFileSync(proposalPath, 'utf8');
+        if (text.trim()) return text;
+      }
+    } catch { /* unreadable file — fall back to the run summary below */ }
+  }
+  return latestCycle?.proposal_summary ?? '';
+}
+
 export function getDashboardSummary(runId: string): DashboardSummary | null {
   const run = getRun(runId);
   if (!run) return null;
@@ -240,7 +273,14 @@ export function getDashboardSummary(runId: string): DashboardSummary | null {
   const openObjections = getOpenObjections(runId);
   const latestCycle    = cycles.at(-1) ?? null;
 
-  return { run, cycles, scoreHistory, costByRole, openObjections, latestCycle };
+  return {
+    run: { ...run, latest_output_text: readLatestOutput(latestCycle) },
+    cycles,
+    scoreHistory,
+    costByRole,
+    openObjections,
+    latestCycle,
+  };
 }
 // ── Knowledge Graph queries ──────────────────────────────────────────
 export interface GraphData {
@@ -250,26 +290,23 @@ export interface GraphData {
 
 export function getKnowledgeGraph(runId: string): GraphData {
   const db = getDb();
-  
-  // Get nodes associated with this run
-  // Logic: Nodes are linked to extractions, extractions are linked to cycles, cycles are linked to runs.
-  const nodes = db.prepare(`
-    SELECT DISTINCT n.id, n.label, n.type
-    FROM kg_nodes n
-    JOIN kg_extractions e ON e.id = n.extraction_id
-    JOIN cycles c ON c.id = e.cycle_id
-    WHERE c.run_id = ?
-  `).all(runId) as any[];
 
-  // Get links between these nodes
+  // kg_nodes and kg_edges both carry run_id. The previous query joined through
+  // kg_extractions -> cycles, but kg_extractions has no cycle_id column and
+  // extraction_id is never populated, so it always failed.
+  const nodes = db.prepare(`
+    SELECT id, label, node_type AS type
+    FROM kg_nodes
+    WHERE run_id = ?
+    ORDER BY id
+  `).all(runId) as GraphData['nodes'];
+
   const links = db.prepare(`
-    SELECT DISTINCT edge.id, edge.source_id as source, edge.target_id as target, edge.type
-    FROM kg_edges edge
-    JOIN kg_nodes n1 ON n1.id = edge.source_id
-    JOIN kg_extractions e ON e.id = n1.extraction_id
-    JOIN cycles c ON c.id = e.cycle_id
-    WHERE c.run_id = ?
-  `).all(runId) as any[];
+    SELECT id, from_node_id AS source, to_node_id AS target, relationship AS type
+    FROM kg_edges
+    WHERE run_id = ?
+    ORDER BY id
+  `).all(runId) as GraphData['links'];
 
   db.close();
   return { nodes, links };

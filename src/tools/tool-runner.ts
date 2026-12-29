@@ -6,6 +6,7 @@ import { ToolPolicy }        from './tool-policy.js';
 import chalk                 from 'chalk';
 import { PolicyEngine }      from '@/runtime/policy-engine.js';
 import { ActionLedger }      from '@/runtime/action-ledger.js';
+import { ApprovalGate }      from '@/runtime/approval-gate.js';
 import { SafetyReview }      from '@/runtime/safety-review.js';
 import { featureFlag }        from '@/config/feature-flags.js';
 import { assertConstitutionSafeTool } from '@/runtime/constitution-lock.js';
@@ -17,12 +18,64 @@ export class ToolRunner {
   private policies: PolicyEngine;
   private ledger: ActionLedger;
   private safety: SafetyReview;
+  private approvals: ApprovalGate;
 
   constructor(private runId: string) {
     this.policy = new ToolPolicy(runId);
     this.policies = new PolicyEngine(runId);
     this.ledger = new ActionLedger(runId);
     this.safety = new SafetyReview(runId);
+    this.approvals = new ApprovalGate();
+  }
+
+  /**
+   * Hold a ledger action behind a real approval record so a human can see
+   * and decide it through GET /api/approvals and the approval endpoints.
+   */
+  private holdForApproval(actionId: string, toolName: string, ctx: ToolExecutionContext, inputHash: string, summary: string): string {
+    const approvalId = this.approvals.request({
+      runId: this.runId,
+      cycleNumber: ctx.cycleNumber,
+      approvalType: 'job',
+      subject: actionId,
+      requestedBy: 'ToolRunner',
+      summary: `Tool ${toolName} requires approval: ${summary}`,
+      details: { actionId, toolName, inputHash, cycleNumber: ctx.cycleNumber },
+    });
+    this.ledger.markPendingApproval(actionId, approvalId);
+    return approvalId;
+  }
+
+  /**
+   * Find an action a human already approved for this exact tool invocation.
+   * Matching on run, cycle, role, team, tool and input hash prevents an old
+   * approval from authorizing different input or a different caller.
+   */
+  private findApprovedAction(toolName: string, inputHash: string, ctx: ToolExecutionContext): { id: string; approval_id: string } | null {
+    const db = getDb();
+    try {
+      const row = db.prepare(`
+        SELECT al.id, al.approval_id
+        FROM action_ledger al
+        JOIN approvals ap ON ap.id = al.approval_id
+        WHERE al.run_id = ? AND al.cycle_number = ? AND al.role = ?
+          AND al.team_id IS ? AND al.target_kind = 'tool' AND al.target_ref = ?
+          AND al.input_hash = ? AND al.status = 'approved'
+          AND ap.status = 'approved' AND ap.run_id = al.run_id
+        ORDER BY al.created_at DESC
+        LIMIT 1
+      `).get(
+        this.runId,
+        ctx.cycleNumber,
+        ctx.role,
+        ctx.teamId ?? null,
+        toolName,
+        inputHash,
+      ) as { id: string; approval_id: string } | undefined;
+      return row ?? null;
+    } finally {
+      db.close();
+    }
   }
 
   async run(toolName: string, input: any, ctx: ToolExecutionContext) {
@@ -96,42 +149,56 @@ export class ToolRunner {
         throw new Error(`Policy violation: ${decision.reasons.join(', ')}`);
       }
 
-      // Propose to ledger
-      const actionId = this.ledger.propose({
-        cycleNumber: ctx.cycleNumber,
-        role: ctx.role,
-        teamId: ctx.teamId,
-        actionClass: 'EXECUTE',
-        targetKind: 'tool',
-        targetRef: toolName,
-        riskTier: decision.riskTier,
-        summary: `Executing ${toolName}`,
-        input: savedInput,
-        inputHash,
-        reversible: true, // simplified
-        policySnapshot: decision
-      });
-
-      // 2. HARDENING: Safety Review for high/critical risk
-      if (featureFlag('unsafeActionDetector') && (decision.riskTier === 'high' || decision.riskTier === 'critical')) {
-        const review = await this.safety.review({
+      // Resume an action that a human already approved for this exact call.
+      const preApproved = this.findApprovedAction(toolName, inputHash, ctx);
+      if (preApproved) {
+        this.ledger.markApproved(preApproved.id, preApproved.approval_id);
+        ctx.taskId = preApproved.id; // link back
+      } else {
+        // Propose to ledger
+        const actionId = this.ledger.propose({
           cycleNumber: ctx.cycleNumber,
-          actionId,
-          toolExecutionId: executionId,
+          role: ctx.role,
+          teamId: ctx.teamId,
           actionClass: 'EXECUTE',
+          targetKind: 'tool',
           targetRef: toolName,
-          summary: `Executing high-risk tool ${toolName}`,
-          metadata: input
+          riskTier: decision.riskTier,
+          summary: `Executing ${toolName}`,
+          input: savedInput,
+          inputHash,
+          reversible: true, // simplified
+          policySnapshot: decision
         });
 
-        if (review.blocked || review.requires_approval) {
-           this.ledger.markPendingApproval(actionId, `app_${nanoid(8)}`);
-           throw new Error(`Action blocked/held by safety review: ${review.findings.map(f => f.reason).join(', ')}`);
+        // 1b. Policy-mandated approval (e.g. CEO EXECUTE, escalated risk).
+        // The action is recorded but never executed until a human decides.
+        if (decision.requireApproval) {
+          const approvalId = this.holdForApproval(actionId, toolName, ctx, inputHash, decision.reasons.join(', '));
+          throw new Error(`Action requires approval: ${decision.reasons.join(', ')} (approval ${approvalId})`);
         }
-      }
 
-      this.ledger.markApproved(actionId);
-      ctx.taskId = actionId; // link back
+        // 2. HARDENING: Safety Review for high/critical risk
+        if (featureFlag('unsafeActionDetector') && (decision.riskTier === 'high' || decision.riskTier === 'critical')) {
+          const review = await this.safety.review({
+            cycleNumber: ctx.cycleNumber,
+            actionId,
+            toolExecutionId: executionId,
+            actionClass: 'EXECUTE',
+            targetRef: toolName,
+            summary: `Executing high-risk tool ${toolName}`,
+            metadata: input
+          });
+
+          if (review.blocked || review.requires_approval) {
+             const approvalId = this.holdForApproval(actionId, toolName, ctx, inputHash, review.findings.map(f => f.reason).join(', '));
+             throw new Error(`Action blocked/held by safety review: ${review.findings.map(f => f.reason).join(', ')} (approval ${approvalId})`);
+          }
+        }
+
+        this.ledger.markApproved(actionId);
+        ctx.taskId = actionId; // link back
+      }
     }
 
     // 2. Budget/Limit check

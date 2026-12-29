@@ -24,8 +24,9 @@ export default function BenchmarksPage() {
   const fetchRuns = async () => {
     try {
       const res = await apiFetch('/api/benchmarks');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setRuns(data);
+      setRuns(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -106,7 +107,7 @@ export default function BenchmarksPage() {
                    </span>
                 </td>
                 <td className="px-6 py-4 text-right text-gray-400 font-mono text-[11px]">
-                  {new Date(run.started_at).toLocaleString()}
+                  {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
                 </td>
               </tr>
             ))}

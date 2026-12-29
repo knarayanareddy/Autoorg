@@ -40,9 +40,11 @@ export default function InterviewPage() {
         }),
       });
 
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json() as { sessionId: string; turns: Turn[] };
+      if (!data?.sessionId) throw new Error('Invalid interview response');
       setSessionId(data.sessionId);
-      setTurns(data.turns);
+      setTurns(Array.isArray(data.turns) ? data.turns : []);
       setQuestion('');
     } catch (err) {
       console.error(err);
@@ -66,8 +68,9 @@ export default function InterviewPage() {
         body: JSON.stringify({ message: userTurn.content }),
       });
 
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json() as { turns: Turn[] };
-      setTurns(data.turns);
+      setTurns(Array.isArray(data?.turns) ? data.turns : prev => [...prev, userTurn]);
     } catch (err) {
       console.error(err);
     } finally {

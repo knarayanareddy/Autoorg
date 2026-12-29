@@ -164,10 +164,10 @@ export class FactStore {
       WHERE id = ? AND run_id = ?
     `).run(factId, this.runId);
 
-    // Check if confidence dropped too low
+    // Check if confidence dropped too low (scoped to this run)
     const row = db.prepare(
-      `SELECT confidence FROM facts WHERE id = ?`
-    ).get(factId) as { confidence: number } | undefined;
+      `SELECT confidence FROM facts WHERE id = ? AND run_id = ?`
+    ).get(factId, this.runId) as { confidence: number } | undefined;
 
     if (row && row.confidence < 0.2) {
       db.prepare(`
@@ -175,8 +175,8 @@ export class FactStore {
         SET active       = 0,
             superseded_by = ?,
             updated_at    = datetime('now')
-        WHERE id = ?
-      `).run(newFactId ?? null, factId);
+        WHERE id = ? AND run_id = ?
+      `).run(newFactId ?? null, factId, this.runId);
     }
 
     db.close();
@@ -200,44 +200,48 @@ export class FactStore {
       /\bdoes not\b/i, /\bdoesn't\b/i, /\bworsen\b/i, /\bworse\b/i,
     ];
 
-    for (let i = 0; i < facts.length; i++) {
-      for (let j = i + 1; j < facts.length; j++) {
-        const a = facts[i]!;
-        const b = facts[j]!;
+    // One connection for the whole scan: getDb() used to be called twice per
+    // pair and only the second handle was closed, leaking connections.
+    const db = getDb();
+    try {
+      for (let i = 0; i < facts.length; i++) {
+        for (let j = i + 1; j < facts.length; j++) {
+          const a = facts[i]!;
+          const b = facts[j]!;
 
-        // Skip same-category comparison for some categories
-        if (a.category === 'domain_knowledge' && b.category === 'domain_knowledge') continue;
+          // Skip same-category comparison for some categories
+          if (a.category === 'domain_knowledge' && b.category === 'domain_knowledge') continue;
 
-        const aHasNegation = negationPatterns.some(p => p.test(a.statement));
-        const bHasNegation = negationPatterns.some(p => p.test(b.statement));
+          const aHasNegation = negationPatterns.some(p => p.test(a.statement));
+          const bHasNegation = negationPatterns.some(p => p.test(b.statement));
 
-        if (aHasNegation !== bHasNegation) {
-          // Check if they're about the same thing using keyword overlap
-          const aWords = new Set(a.statement.toLowerCase().split(/\s+/).filter(w => w.length > 4));
-          const bWords = new Set(b.statement.toLowerCase().split(/\s+/).filter(w => w.length > 4));
-          const overlap = [...aWords].filter(w => bWords.has(w)).length;
-          const overlapRatio = overlap / Math.min(aWords.size, bWords.size);
+          if (aHasNegation !== bHasNegation) {
+            // Check if they're about the same thing using keyword overlap
+            const aWords = new Set(a.statement.toLowerCase().split(/\s+/).filter(w => w.length > 4));
+            const bWords = new Set(b.statement.toLowerCase().split(/\s+/).filter(w => w.length > 4));
+            const overlap = [...aWords].filter(w => bWords.has(w)).length;
+            const overlapRatio = overlap / Math.min(aWords.size, bWords.size);
 
-          if (overlapRatio > 0.4) {
-            // Possible contradiction detected
-            const existing = getDb().prepare(`
-              SELECT 1 FROM contradictions
-              WHERE run_id=? AND ((fact_a_id=? AND fact_b_id=?) OR (fact_a_id=? AND fact_b_id=?))
-              AND resolved=0
-            `).get(this.runId, a.id, b.id, b.id, a.id);
-            getDb().close();
+            if (overlapRatio > 0.4) {
+              // Possible contradiction detected
+              const existing = db.prepare(`
+                SELECT 1 FROM contradictions
+                WHERE run_id=? AND ((fact_a_id=? AND fact_b_id=?) OR (fact_a_id=? AND fact_b_id=?))
+                AND resolved=0
+              `).get(this.runId, a.id, b.id, b.id, a.id);
 
-            if (!existing) {
-              contradictions.push({
-                factA: a,
-                factB: b,
-                description: `"${a.statement.slice(0, 80)}" may contradict "${b.statement.slice(0, 80)}"`,
-              });
+              if (!existing) {
+                contradictions.push({
+                  factA: a,
+                  factB: b,
+                  description: `"${a.statement.slice(0, 80)}" may contradict "${b.statement.slice(0, 80)}"`,
+                });
+              }
             }
           }
         }
       }
-    }
+    } finally { db.close(); }
 
     return contradictions;
   }

@@ -122,9 +122,9 @@ export class ApprovalEnforcer {
       SELECT pa.*, a.status AS approval_status
       FROM pending_actions pa
       JOIN approvals a ON a.id = pa.approval_id
-      WHERE pa.status = 'staged' AND a.status = 'approved'
+      WHERE pa.status = 'staged' AND a.status = 'approved' AND pa.run_id = ?
       ORDER BY pa.created_at ASC
-    `).all() as any[];
+    `).all(this.runId) as any[];
     db.close();
 
     const materialized: string[] = [];

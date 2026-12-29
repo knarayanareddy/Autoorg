@@ -26,8 +26,9 @@ const SEVERITY_ICONS: Record<string, string> = {
 };
 
 export function ObjectionTracker({ objections }: ObjectionTrackerProps) {
-  const open     = objections.filter(o => !o.resolved);
-  const resolved = objections.filter(o => o.resolved);
+  const all      = Array.isArray(objections) ? objections : [];
+  const open     = all.filter(o => !o.resolved);
+  const resolved = all.filter(o => o.resolved);
 
   return (
     <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
@@ -64,7 +65,7 @@ export function ObjectionTracker({ objections }: ObjectionTrackerProps) {
         {resolved.slice(0, 3).map(obj => (
           <div key={obj.id} className="border border-gray-800 rounded p-2 text-xs opacity-40">
             <span className="text-green-400">✓</span>{' '}
-            <span className="line-through text-gray-500">{obj.description.slice(0, 60)}</span>
+            <span className="line-through text-gray-500">{String(obj.description ?? '').slice(0, 60)}</span>
           </div>
         ))}
       </div>

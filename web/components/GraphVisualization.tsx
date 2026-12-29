@@ -25,7 +25,13 @@ export default function GraphVisualization({ data }: GraphProps) {
   const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    if (!svgRef.current || !data.nodes.length) return;
+    if (!svgRef.current) return;
+    const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
+    const links = Array.isArray(data?.links) ? data.links : [];
+    if (!nodes.length) {
+      d3.select(svgRef.current).selectAll('*').remove();
+      return;
+    }
 
     const width  = 800;
     const height = 600;
@@ -36,8 +42,15 @@ export default function GraphVisualization({ data }: GraphProps) {
 
     svg.selectAll('*').remove(); // Clear existing
 
-    const simulation = d3.forceSimulation(data.nodes)
-      .force('link', d3.forceLink(data.links).id((d: any) => d.id).distance(100))
+    const nodeIds = new Set(nodes.map((n: any) => String(n.id)));
+    const safeLinks = links.filter((l: any) => {
+      const source = typeof l.source === 'object' ? l.source?.id : l.source;
+      const target = typeof l.target === 'object' ? l.target?.id : l.target;
+      return nodeIds.has(String(source)) && nodeIds.has(String(target));
+    });
+
+    const simulation = d3.forceSimulation(nodes)
+      .force('link', d3.forceLink(safeLinks).id((d: any) => d.id).distance(100))
       .force('charge', d3.forceManyBody().strength(-300))
       .force('center', d3.forceCenter(width / 2, height / 2));
 
@@ -45,7 +58,7 @@ export default function GraphVisualization({ data }: GraphProps) {
       .attr('stroke', '#999')
       .attr('stroke-opacity', 0.6)
       .selectAll('line')
-      .data(data.links)
+      .data(safeLinks)
       .join('line')
       .attr('stroke-width', 2);
 
@@ -53,7 +66,7 @@ export default function GraphVisualization({ data }: GraphProps) {
       .attr('stroke', '#fff')
       .attr('stroke-width', 1.5)
       .selectAll('circle')
-      .data(data.nodes)
+      .data(nodes)
       .join('circle')
       .attr('r', 8)
       .attr('fill', (d: any) => getColor(d.type))
@@ -64,7 +77,7 @@ export default function GraphVisualization({ data }: GraphProps) {
 
     const labels = svg.append('g')
       .selectAll('text')
-      .data(data.nodes)
+      .data(nodes)
       .join('text')
       .attr('dx', 12)
       .attr('dy', '.35em')

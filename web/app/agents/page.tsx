@@ -9,8 +9,9 @@ export default function AgentsPage() {
 
   useEffect(() => {
     apiFetch('/api/platform/agents')
-      .then(res => res.json())
-      .then(setAgents);
+      .then(res => (res.ok ? res.json() : []))
+      .then(data => setAgents(Array.isArray(data) ? data : []))
+      .catch(() => setAgents([]));
   }, []);
 
   return (
@@ -35,13 +36,13 @@ export default function AgentsPage() {
             <div className="space-y-2 text-sm text-gray-400">
               <p>ID: <code className="text-blue-400">{agent.id}</code></p>
               <p>Location: <span className="text-gray-200">{agent.agent_location}</span></p>
-              <p>Last Heartbeat: {new Date(agent.heartbeat_at).toLocaleTimeString()}</p>
+              <p>Last Heartbeat: {agent.heartbeat_at ? new Date(agent.heartbeat_at).toLocaleTimeString() : '—'}</p>
             </div>
 
             <div className="mt-4 pt-4 border-t border-gray-800">
               <h3 className="text-xs uppercase text-gray-500 font-bold mb-2">Capabilities</h3>
               <div className="flex flex-wrap gap-2">
-                {Object.keys(JSON.parse(agent.capabilities_json || '{}')).map(cap => (
+                {Object.keys((() => { try { const v = JSON.parse(agent.capabilities_json || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } })()).map(cap => (
                   <span key={cap} className="px-2 py-1 bg-gray-800 rounded text-[10px] text-gray-300">
                     {cap}
                   </span>

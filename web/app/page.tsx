@@ -86,12 +86,15 @@ export default function DashboardPage() {
   // ── Fetch latest run ───────────────────────────────────────────────
   const fetchLatestRun = useCallback(async () => {
     try {
-      const runs = await apiFetch('/api/runs').then(r => r.json()) as Array<{ id: string }>;
-      if (runs.length > 0 && runs[0]) {
-        const id   = runs[0].id;
+      const runsRes = await apiFetch('/api/runs');
+      const runs = runsRes.ok ? await runsRes.json() : [];
+      const first = Array.isArray(runs) ? runs[0] : null;
+      if (first?.id) {
+        const id = first.id;
         setRunId(id);
-        const data = await apiFetch(`/api/runs/${id}`).then(r => r.json()) as RunSummary;
-        setSummary(data);
+        const res = await apiFetch(`/api/runs/${id}`);
+        const data = res.ok ? await res.json() : null;
+        if (data?.run) setSummary(data as RunSummary);
       }
     } catch (err) {
       console.error('Failed to fetch run:', err);
@@ -152,8 +155,17 @@ export default function DashboardPage() {
   }, [fetchLatestRun]);
 
   const run     = summary?.run;
-  const commits = summary?.scoreHistory.filter(s => s.decision === 'COMMIT').length ?? 0;
-  const reverts = summary?.scoreHistory.filter(s => s.decision === 'REVERT').length ?? 0;
+  const scoreHistory = Array.isArray(summary?.scoreHistory) ? summary.scoreHistory : [];
+  const openObjections = Array.isArray(summary?.openObjections) ? summary.openObjections : [];
+  const commits = scoreHistory.filter(s => s.decision === 'COMMIT').length;
+  const reverts = scoreHistory.filter(s => s.decision === 'REVERT').length;
+  let maxCycles: number | string = '?';
+  if (run) {
+    try {
+      const cfg = JSON.parse((run as unknown as { config_json?: string }).config_json ?? '{}');
+      if (cfg && typeof cfg === 'object' && cfg.maxCycles != null) maxCycles = cfg.maxCycles;
+    } catch { /* malformed config */ }
+  }
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -194,16 +206,16 @@ export default function DashboardPage() {
 
       {/* ── Stat cards ── */}
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
-        <StatCard label="Best Score"   value={run ? `${(run.best_score * 100).toFixed(1)}%`   : '—'} color="text-cyan-400" />
-        <StatCard label="Cycles"       value={run ? String(run.total_cycles) : '—'} sub={`of ${summary?.run ? JSON.parse((summary as unknown as { run: { config_json?: string } }).run.config_json ?? '{}').maxCycles ?? '?' : '?'}`} />
+        <StatCard label="Best Score"   value={run ? `${((Number(run.best_score) || 0) * 100).toFixed(1)}%`   : '—'} color="text-cyan-400" />
+        <StatCard label="Cycles"       value={run ? String(run.total_cycles ?? 0) : '—'} sub={`of ${run ? maxCycles : '?'}`} />
         <StatCard label="Commits"      value={String(commits)} color="text-green-400" sub={`${reverts} reverts`} />
-        <StatCard label="Total Cost"   value={run ? `$${run.total_cost_usd.toFixed(4)}` : '$0.00'} color="text-yellow-400" />
-        <StatCard label="Open Objects" value={String(summary?.openObjections.length ?? 0)} color={(summary?.openObjections.length ?? 0) > 0 ? 'text-red-400' : 'text-green-400'} />
+        <StatCard label="Total Cost"   value={run ? `$${(Number(run.total_cost_usd) || 0).toFixed(4)}` : '$0.00'} color="text-yellow-400" />
+        <StatCard label="Open Objects" value={String(openObjections.length)} color={openObjections.length > 0 ? 'text-red-400' : 'text-green-400'} />
         <StatCard label="Status"       value={run?.status ?? 'idle'} color={run?.status === 'running' ? 'text-green-400' : 'text-gray-400'} />
       </div>
 
       {/* ── Score chart (full width) ── */}
-      <ScoreChart data={summary?.scoreHistory ?? []} width={900} height={200} />
+      <ScoreChart data={scoreHistory} width={900} height={200} />
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="md:col-span-2">
@@ -216,8 +228,8 @@ export default function DashboardPage() {
 
       {/* ── Three column layout ── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <ObjectionTracker objections={summary?.openObjections ?? []} />
-        <CostBreakdown    data={summary?.costByRole ?? []} />
+        <ObjectionTracker objections={openObjections} />
+        <CostBreakdown    data={Array.isArray(summary?.costByRole) ? summary.costByRole : []} />
 
         {/* Activity log */}
         <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
@@ -236,7 +248,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Cycle history table ── */}
-      {summary && summary.scoreHistory.length > 0 && (
+      {summary && scoreHistory.length > 0 && (
         <div className="bg-gray-900 rounded-lg border border-gray-800 overflow-hidden">
           <div className="px-4 py-3 border-b border-gray-800">
             <h3 className="text-sm font-bold text-gray-400">Cycle History</h3>
@@ -251,14 +263,14 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {[...summary.scoreHistory].reverse().slice(0, 15).map(row => (
+                {[...scoreHistory].reverse().slice(0, 15).map(row => (
                   <tr key={row.cycle_number} className="border-b border-gray-800 hover:bg-gray-800/50 transition-colors">
                     <td className="px-4 py-2 text-gray-400">{row.cycle_number}</td>
-                    <td className="px-4 py-2 font-bold text-white">{(row.composite * 100).toFixed(1)}%</td>
-                    <td className="px-4 py-2 text-gray-500">{(row.groundedness * 100).toFixed(0)}%</td>
-                    <td className="px-4 py-2 text-gray-500">{(row.novelty * 100).toFixed(0)}%</td>
-                    <td className="px-4 py-2 text-gray-500">{(row.consistency * 100).toFixed(0)}%</td>
-                    <td className="px-4 py-2 text-gray-500">{(row.alignment * 100).toFixed(0)}%</td>
+                    <td className="px-4 py-2 font-bold text-white">{((Number(row.composite) || 0) * 100).toFixed(1)}%</td>
+                    <td className="px-4 py-2 text-gray-500">{((Number(row.groundedness) || 0) * 100).toFixed(0)}%</td>
+                    <td className="px-4 py-2 text-gray-500">{((Number(row.novelty) || 0) * 100).toFixed(0)}%</td>
+                    <td className="px-4 py-2 text-gray-500">{((Number(row.consistency) || 0) * 100).toFixed(0)}%</td>
+                    <td className="px-4 py-2 text-gray-500">{((Number(row.alignment) || 0) * 100).toFixed(0)}%</td>
                     <td className="px-4 py-2 text-right">
                       <span className={`px-2 py-0.5 rounded text-xs font-bold ${
                         row.decision === 'COMMIT'  ? 'bg-green-900 text-green-300' :

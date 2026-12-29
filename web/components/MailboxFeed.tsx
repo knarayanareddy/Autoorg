@@ -44,7 +44,7 @@ export function MailboxFeed({ messages }: MailboxFeedProps) {
           : messages.map(msg => (
             <div key={msg.id} className="flex items-start gap-2 py-0.5">
               <span className="text-gray-600 w-16 shrink-0">
-                {new Date(msg.created_at).toLocaleTimeString('en', { hour12: false })}
+                {msg.created_at ? new Date(msg.created_at).toLocaleTimeString('en', { hour12: false }) : '—'}
               </span>
               <span className={AGENT_COLORS[msg.from_agent] ?? 'text-gray-400'}>
                 {msg.from_agent}

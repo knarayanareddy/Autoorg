@@ -6,15 +6,22 @@ export function getApiKey(): string {
 }
 
 export function setApiKey(key: string): void {
-  if (key) window.sessionStorage.setItem(KEY_NAME, key);
-  else window.sessionStorage.removeItem(KEY_NAME);
+  try {
+    if (key) window.sessionStorage.setItem(KEY_NAME, key);
+    else window.sessionStorage.removeItem(KEY_NAME);
+  } catch { /* storage unavailable or blocked */ }
 }
 
 /** Restrict credentials to local relative API paths, never arbitrary URLs. */
 export function apiHeaders(url: string, initial?: HeadersInit, key = ''): Headers {
   const headers = new Headers(initial);
   const base = 'https://dashboard.invalid';
-  const parsed = new URL(url, base);
+  let parsed: URL;
+  try {
+    parsed = new URL(url, base);
+  } catch {
+    return headers;
+  }
   if (key && url.startsWith('/') && !url.startsWith('//') && parsed.origin === base && (parsed.pathname === '/api' || parsed.pathname.startsWith('/api/'))) {
     headers.set('x-api-key', key);
   }

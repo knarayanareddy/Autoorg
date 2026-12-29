@@ -742,6 +742,16 @@ export async function runBenchmarkMode(input: {
     }
   }
 
+  // The loop tracks spend through the budget; persist and read the final total
+  // so benchmark metrics record real cost instead of the initial 0.
+  if (finalResult.runId) {
+    const db = getDb();
+    try {
+      const row = db.prepare(`SELECT total_cost_usd FROM runs WHERE id = ?`).get(finalResult.runId) as { total_cost_usd: number } | undefined;
+      if (row) finalResult.totalCostUsd = row.total_cost_usd ?? 0;
+    } finally { db.close(); }
+  }
+
   return finalResult;
 }
 

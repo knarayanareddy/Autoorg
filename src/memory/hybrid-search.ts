@@ -89,7 +89,10 @@ export async function hybridSearch(
   // ── Score BM25 candidates (normalize to [0,1]) ─────────────────────
   const bm25Scores = new Map<string, number>();
   if (bm25Results.length > 0) {
-    const maxBm25 = Math.max(...bm25Results.map(r => r.bm25_score), 1);
+    // FTS5 bm25() values are tiny positive numbers (~1e-6); flooring the
+    // denominator at 1 made every BM25-only hit fall below minScore.
+    const rawMax = Math.max(...bm25Results.map(r => r.bm25_score));
+    const maxBm25 = rawMax > 0 ? rawMax : 1;
     for (const result of bm25Results) {
       bm25Scores.set(result.id, result.bm25_score / maxBm25);
     }
@@ -115,16 +118,16 @@ export async function hybridSearch(
     });
   }
 
-  // Fill from BM25 candidates
+  // Fill from BM25 candidates — redact these too, not only vector hits
   for (const r of bm25Results) {
     if (!allCandidates.has(r.id)) {
       allCandidates.set(r.id, {
         id:           r.id,
         run_id:       r.run_id,
         cycle_number: r.cycle_number,
-        role:         r.role,
-        action:       r.action,
-        content:      r.content,
+        role:         RedactionFilter.redactOnly(r.role).text,
+        action:       RedactionFilter.redactOnly(r.action).text,
+        content:      RedactionFilter.redactOnly(r.content).text,
       });
     }
   }

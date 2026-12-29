@@ -119,7 +119,7 @@ export default function ProvidersPage() {
                 </div>
                 <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button 
-                    onClick={() => { setForm(provider); setIsModalOpen(true); }}
+                    onClick={() => { setForm({ ...provider, name: provider.name ?? '', base_url: provider.base_url ?? '', api_key: '' }); setIsModalOpen(true); }}
                     className="p-2 hover:bg-white/5 rounded-lg text-gray-400 hover:text-white transition-colors"
                   >
                     <Settings size={18} />

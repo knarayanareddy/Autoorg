@@ -22,11 +22,10 @@ export default function LeaderboardPage() {
 
   useEffect(() => {
     apiFetch('/api/leaderboards')
-      .then(res => res.json())
-      .then(data => {
-        setEntries(data);
-        setLoading(false);
-      });
+      .then(res => (res.ok ? res.json() : []))
+      .then(data => { setEntries(Array.isArray(data) ? data : []); })
+      .catch(() => { setEntries([]); })
+      .finally(() => setLoading(false));
   }, []);
 
   return (
@@ -59,15 +58,15 @@ export default function LeaderboardPage() {
                     <div className="flex items-center gap-8 text-right">
                       <div>
                         <div className="text-[10px] text-gray-500 uppercase tracking-widest mb-0.5">Score</div>
-                        <div className="text-lg font-bold text-white font-mono">{entry.average_score.toFixed(3)}</div>
+                        <div className="text-lg font-bold text-white font-mono">{(Number(entry.average_score) || 0).toFixed(3)}</div>
                       </div>
                       <div>
                         <div className="text-[10px] text-gray-500 uppercase tracking-widest mb-0.5">Gold Match</div>
-                        <div className="text-lg font-bold text-cyan-400 font-mono">{(entry.average_gold_match * 100).toFixed(0)}%</div>
+                        <div className="text-lg font-bold text-cyan-400 font-mono">{((Number(entry.average_gold_match) || 0) * 100).toFixed(0)}%</div>
                       </div>
                       <div>
                         <div className="text-[10px] text-gray-500 uppercase tracking-widest mb-0.5">Pass Rate</div>
-                        <div className="text-lg font-bold text-green-400 font-mono">{(entry.pass_rate * 100).toFixed(0)}%</div>
+                        <div className="text-lg font-bold text-green-400 font-mono">{((Number(entry.pass_rate) || 0) * 100).toFixed(0)}%</div>
                       </div>
                     </div>
                   </div>

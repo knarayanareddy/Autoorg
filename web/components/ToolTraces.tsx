@@ -6,15 +6,21 @@ import { useEffect, useState } from 'react';
 
 interface ToolExecution {
   id: string;
-  role: string;
-  tool_name: string;
-  capability_class: string;
-  status: string;
-  input_json: string;
-  output_summary: string;
-  duration_ms: number;
-  cost_usd: number;
-  created_at: string;
+  role?: string;
+  tool_name?: string;
+  capability_class?: string;
+  status?: string;
+  // Withheld by default in privacy mode (sanitizeToolTrace strips these).
+  input_json?: string | null;
+  output_summary?: string | null;
+  duration_ms?: number | null;
+  cost_usd?: number | null;
+  created_at?: string;
+}
+
+function previewInput(value: string | null | undefined): string {
+  if (!value) return '(withheld)';
+  return value.length > 100 ? value.slice(0, 100) + '...' : value;
 }
 
 export function ToolTraces({ runId }: { runId?: string }) {
@@ -22,11 +28,15 @@ export function ToolTraces({ runId }: { runId?: string }) {
   const [loading, setLoading] = useState(true);
 
   const fetchTraces = async () => {
-    if (!runId) return;
+    if (!runId) {
+      setLoading(false);
+      return;
+    }
     try {
-      const res = await apiFetch(`/api/tools/executions?runId=${runId}`);
+      const res = await apiFetch(`/api/tools/executions?runId=${encodeURIComponent(runId)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setTraces(data);
+      setTraces(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to fetch tool traces:', err);
     } finally {
@@ -65,25 +75,25 @@ export function ToolTraces({ runId }: { runId?: string }) {
               <div className="flex items-start justify-between mb-2">
                 <div className="flex items-center gap-3">
                   <span className={`w-2 h-2 rounded-full ${
-                    tx.status === 'completed' ? 'bg-green-400 shadow-[0_0_8px_rgba(74,222,128,0.5)]' : 
+                    tx.status === 'completed' ? 'bg-green-400 shadow-[0_0_8px_rgba(74,222,128,0.5)]' :
                     tx.status === 'failed' ? 'bg-red-400' : 'bg-yellow-400 animate-pulse'
                   }`} />
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white">{tx.tool_name}</span>
-                      <span className="text-[10px] text-gray-500 font-mono">by {tx.role}</span>
+                      <span className="text-xs font-bold text-white">{tx.tool_name ?? 'unknown tool'}</span>
+                      <span className="text-[10px] text-gray-500 font-mono">by {tx.role ?? 'unknown'}</span>
                     </div>
                   </div>
                 </div>
                 <div className="text-[10px] font-mono text-gray-500">
-                  {tx.duration_ms}ms | ${tx.cost_usd.toFixed(4)}
+                  {typeof tx.duration_ms === 'number' ? `${tx.duration_ms}ms` : '—'} | ${typeof tx.cost_usd === 'number' ? `$${tx.cost_usd.toFixed(4)}` : '$—'}
                 </div>
               </div>
-              
+
               <div className="space-y-1.5">
                 <div className="bg-black/40 rounded p-2 text-[10px] font-mono text-gray-300 border border-white/5 overflow-x-auto">
                     <span className="text-gray-600 uppercase mr-2">Input:</span>
-                    {tx.input_json.length > 100 ? tx.input_json.slice(0, 100) + '...' : tx.input_json}
+                    {previewInput(tx.input_json)}
                 </div>
                 {tx.output_summary && (
                   <p className="text-[11px] text-gray-400 leading-relaxed italic">
