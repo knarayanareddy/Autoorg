@@ -4,20 +4,37 @@ import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
 
+function safeJson(raw: unknown): Record<string, any> {
+  if (typeof raw !== 'string' || !raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch { return {}; }
+}
+
+async function loadProposals(): Promise<any[]> {
+  try {
+    const res = await apiFetch('/api/learning/proposals');
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch { return []; }
+}
+
 export default function LearningPage() {
   const [proposals, setProposals] = useState<any[]>([]);
 
   useEffect(() => {
-    apiFetch('/api/learning/proposals')
-      .then(res => res.json())
-      .then(setProposals);
+    loadProposals().then(setProposals);
   }, []);
 
   const release = async (id: string) => {
-    await apiFetch(`/api/learning/proposals/${id}/release`, { method: 'POST' });
-    // Refresh
-    const res = await apiFetch('/api/learning/proposals');
-    setProposals(await res.json());
+    try {
+      await apiFetch(`/api/learning/proposals/${encodeURIComponent(id)}/release`, { method: 'POST' });
+      setProposals(await loadProposals());
+    } catch (err) {
+      console.error('Failed to release proposal:', err);
+    }
   };
 
   return (
@@ -35,7 +52,10 @@ export default function LearningPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-6">
-        {proposals.map(prop => (
+        {proposals.map(prop => {
+          const rationale = safeJson(prop.rationale_json);
+          const delta = Number(rationale.expected_delta);
+          return (
           <div key={prop.id} className="bg-gray-900/40 border border-gray-800 rounded-2xl p-6 backdrop-blur-md relative overflow-hidden group">
             <div className="flex justify-between items-start mb-4">
               <div>
@@ -50,7 +70,7 @@ export default function LearningPage() {
                     {prop.status}
                   </span>
                 </div>
-                <p className="text-xs text-gray-500 mt-1 font-mono">{prop.id} • {new Date(prop.created_at).toLocaleString()}</p>
+                <p className="text-xs text-gray-500 mt-1 font-mono">{prop.id} • {prop.created_at ? new Date(prop.created_at).toLocaleString() : '—'}</p>
               </div>
               
               {prop.status === 'pending_approval' && (
@@ -68,13 +88,13 @@ export default function LearningPage() {
                 <div>
                   <h3 className="text-[10px] uppercase font-black text-emerald-500 mb-2">Rationale</h3>
                   <div className="bg-black/40 rounded-lg p-4 text-sm text-gray-300 border border-gray-800/50">
-                    {JSON.parse(prop.rationale_json).reasoning}
+                    {rationale.reasoning ?? 'No rationale provided.'}
                   </div>
                 </div>
                 <div>
                   <h3 className="text-[10px] uppercase font-black text-cyan-500 mb-2">Expected Metric Delta</h3>
                   <div className="text-2xl font-mono text-cyan-400">
-                    +{(JSON.parse(prop.rationale_json).expected_delta * 100).toFixed(1)}%
+                    +{(Number.isFinite(delta) ? delta * 100 : 0).toFixed(1)}%
                   </div>
                 </div>
               </div>
@@ -83,7 +103,7 @@ export default function LearningPage() {
                 <h3 className="text-[10px] uppercase font-black text-purple-500 mb-2">Proposed Revision</h3>
                 <div className="bg-gray-950 rounded-lg p-4 border border-gray-800 overflow-x-auto">
                   <pre className="text-xs text-blue-300 font-mono leading-relaxed whitespace-pre-wrap">
-                    {prop.candidate_content}
+                    {prop.candidate_content ?? 'No candidate content available.'}
                   </pre>
                 </div>
               </div>
@@ -92,7 +112,8 @@ export default function LearningPage() {
             {/* Background decoration */}
             <div className="absolute -right-4 -bottom-4 w-32 h-32 bg-emerald-500/5 rounded-full blur-3xl group-hover:bg-emerald-500/10 transition-colors" />
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

@@ -22,8 +22,9 @@ export function ApprovalCenter() {
   const fetchApprovals = async () => {
     try {
       const res = await apiFetch('/api/approvals');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setApprovals(data);
+      setApprovals(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to fetch approvals:', err);
     } finally {

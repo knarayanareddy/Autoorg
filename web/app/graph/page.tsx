@@ -12,12 +12,20 @@ export default function GraphPage() {
 
   const fetchLatestRun = useCallback(async () => {
     try {
-      const runs = await apiFetch('/api/runs').then(r => r.json()) as Array<{ id: string }>;
-      if (runs.length > 0 && runs[0]) {
-        const id = runs[0].id;
+      const runsRes = await apiFetch('/api/runs');
+      const runs = runsRes.ok ? await runsRes.json() : [];
+      const first = Array.isArray(runs) ? runs[0] : null;
+      if (first?.id) {
+        const id = first.id;
         setRunId(id);
-        const data = await apiFetch(`/api/graph?runId=${id}`).then(r => r.json());
-        setGraphData(data);
+        const res = await apiFetch(`/api/graph?runId=${encodeURIComponent(id)}`);
+        const data = res.ok ? await res.json() : null;
+        setGraphData({
+          nodes: Array.isArray(data?.nodes) ? data.nodes : [],
+          links: Array.isArray(data?.links) ? data.links : [],
+        });
+      } else {
+        setGraphData({ nodes: [], links: [] });
       }
     } catch (err) {
       console.error('Failed to fetch graph:', err);

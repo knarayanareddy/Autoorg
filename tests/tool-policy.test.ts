@@ -42,11 +42,11 @@ describe('ToolPolicy.check', () => {
     expect(decision.allowed).toBe(false);
   });
 
-  it('defers (allows) for a role with no policies at all, rather than locking it out', () => {
+  it('fails closed for a role with no policies at all', () => {
     const decision = new ToolPolicy(RUN_ID).check({ role: 'TotallyUnknownRole', toolName: 'web.fetch' });
-    expect(decision.allowed).toBe(true);
+    expect(decision.allowed).toBe(false);
     expect(decision.hasPolicy).toBe(false);
-    expect(decision.reason).toContain('policy engine');
+    expect(decision.reason).toContain('No tool policies seeded');
   });
 
   it('honours an explicit denial row', () => {

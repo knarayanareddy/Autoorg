@@ -28,6 +28,64 @@ export function verifySignature(payload: string, signature: string, secret: stri
   }
 }
 
+/**
+ * Claim a delivery id before handling it. The row starts with processed=0
+ * and is marked processed only after handling succeeds, so a failed handler
+ * does not make GitHub's retry look like a duplicate.
+ */
+function recordDelivery(opts: {
+  deliveryId: string;
+  eventType: string;
+  action: string | null;
+  repoFullName: string | null;
+  payloadJson: string;
+}): boolean {
+  const db = getDb();
+  try {
+    const tx = db.transaction(() => {
+      const existing = db.prepare(
+        `SELECT id FROM github_events WHERE delivery_id = ? LIMIT 1`
+      ).get(opts.deliveryId) as { id: string } | undefined;
+      if (existing) return false;
+      db.prepare(`
+        INSERT INTO github_events
+          (id, event_type, repo_full_name, delivery_id, action, payload_json, processed)
+        VALUES (?, ?, ?, ?, ?, ?, 0)
+      `).run(
+        `ghe_${nanoid(10)}`,
+        opts.eventType,
+        opts.repoFullName,
+        opts.deliveryId,
+        opts.action,
+        opts.payloadJson
+      );
+      return true;
+    });
+    return Boolean(tx.immediate());
+  } finally {
+    db.close();
+  }
+}
+
+function markDeliveryProcessed(deliveryId: string): void {
+  const db = getDb();
+  try {
+    db.prepare(`UPDATE github_events SET processed = 1 WHERE delivery_id = ?`).run(deliveryId);
+  } finally {
+    db.close();
+  }
+}
+
+/** Release a failed claim so a GitHub redelivery can be processed. */
+function releaseDelivery(deliveryId: string): void {
+  const db = getDb();
+  try {
+    db.prepare(`DELETE FROM github_events WHERE delivery_id = ? AND processed = 0`).run(deliveryId);
+  } finally {
+    db.close();
+  }
+}
+
 export async function handleGitHubWebhook(req: Request) {
   const signature = req.headers.get('x-hub-signature-256');
   const secret = process.env.GITHUB_WEBHOOK_SECRET;
@@ -54,19 +112,49 @@ export async function handleGitHubWebhook(req: Request) {
   }
 
   const event = req.headers.get('x-github-event');
+  const deliveryId = req.headers.get('x-github-delivery');
+
+  // Deduplicate redeliveries by delivery id. GitHub always sends the header;
+  // when it is absent (non-GitHub callers/tests) there is nothing to dedupe.
+  if (deliveryId) {
+    let fresh: boolean;
+    try {
+      fresh = recordDelivery({
+        deliveryId,
+        eventType: event ?? 'unknown',
+        action: typeof payload?.action === 'string' ? payload.action : null,
+        repoFullName: payload?.repository?.full_name ?? null,
+        payloadJson: body,
+      });
+    } catch (err) {
+      console.error('[Webhook] Failed to record delivery:', err);
+      return new Response('Delivery recording failed', { status: 503 });
+    }
+    if (!fresh) return new Response('Duplicate delivery', { status: 200 });
+  }
 
   console.log(`[Webhook] Received GitHub event: ${event}`);
 
-  if (event === 'pull_request' && payload.action === 'opened') {
-     // Trigger a benchmark run for the PR
-     return triggerProjectRun({
-       mission: `Benchmark mission for PR #${payload.number}: ${payload.pull_request?.title ?? ''}. Repository: ${payload.repository?.full_name ?? 'unknown'}`,
-       mode: 'benchmark',
-       metadata: { pr_number: payload.number, repo: payload.repository?.full_name }
-     });
+  let response: Response;
+  try {
+    if (event === 'pull_request' && payload.action === 'opened') {
+       // Trigger a benchmark run for the PR
+       response = await triggerProjectRun({
+         mission: `Benchmark mission for PR #${payload.number}: ${payload.pull_request?.title ?? ''}. Repository: ${payload.repository?.full_name ?? 'unknown'}`,
+         mode: 'benchmark',
+         metadata: { pr_number: payload.number, repo: payload.repository?.full_name }
+       });
+    } else {
+      response = new Response('Received', { status: 200 });
+    }
+  } catch (err) {
+    console.error('[Webhook] Event handling failed:', err);
+    if (deliveryId) releaseDelivery(deliveryId);
+    return new Response('Webhook handling failed', { status: 500 });
   }
 
-  return new Response('Received', { status: 200 });
+  if (deliveryId) markDeliveryProcessed(deliveryId);
+  return response;
 }
 
 async function triggerProjectRun(opts: { mission: string; mode: string; metadata: any }) {
@@ -78,7 +166,8 @@ async function triggerProjectRun(opts: { mission: string; mode: string; metadata
     const ws = db.prepare(`SELECT id, tenant_id FROM workspaces WHERE status = 'active' LIMIT 1`).get() as any;
 
     if (!ws) {
-      return new Response('No active workspace found', { status: 500 });
+      // Non-actionable: accept the delivery so GitHub stops retrying it.
+      return new Response('No active workspace; event ignored', { status: 200 });
     }
 
     db.prepare(`

@@ -90,4 +90,25 @@ describe('Graph Engine (Phase 4)', () => {
     expect(result.supportingNodes.map(n => n.label)).toContain('Ollama');
     expect(result.supportingNodes.map(n => n.label)).toContain('AutoOrg');
   });
+
+  it('returns graph data from the migrated kg_nodes/kg_edges schema', async () => {
+    const db = await createBestAvailableGraphDB(runId);
+    await db.clear();
+    const n1 = await db.createNode({ label: 'CEO', type: 'Person', properties: {} });
+    const n2 = await db.createNode({ label: 'Proposal', type: 'Artifact', properties: {} });
+    await db.createEdge({
+      fromNodeId: n1.id,
+      toNodeId: n2.id,
+      relationship: 'PRODUCES',
+      confidence: 0.9,
+      properties: {},
+    });
+
+    const { getKnowledgeGraph } = await import('../src/db/queries.ts');
+    const graph = getKnowledgeGraph(runId);
+    expect(graph.nodes).toContainEqual({ id: n1.id, label: 'CEO', type: 'Person' });
+    expect(graph.nodes).toContainEqual({ id: n2.id, label: 'Proposal', type: 'Artifact' });
+    expect(graph.links).toHaveLength(1);
+    expect(graph.links[0]).toMatchObject({ source: n1.id, target: n2.id, type: 'PRODUCES' });
+  });
 });

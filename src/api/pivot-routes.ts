@@ -26,13 +26,17 @@ export async function handlePivotRoutes(url: URL, req: Request) {
   if (url.pathname.startsWith('/api/pivots/') && url.pathname.endsWith('/approve') && method === 'POST') {
     const pivotId = url.pathname.split('/')[3];
     const db = getDb();
-    const pivot = db.prepare(`SELECT run_id FROM strategic_pivots WHERE id = ?`).get(pivotId) as any;
+    const pivot = db.prepare(`SELECT run_id, approval_status FROM strategic_pivots WHERE id = ?`).get(pivotId) as any;
     db.close();
-    
+
     if (!pivot) return json({ error: 'Pivot not found' }, 404);
+    if (pivot.approval_status !== 'pending' && pivot.approval_status !== 'approved') {
+      return json({ error: 'Pivot is not awaiting approval', status: pivot.approval_status }, 409);
+    }
 
     const engine = new PivotEngine(pivot.run_id);
-    await engine.applyPivot(pivotId);
+    const applied = await engine.applyPivot(pivotId);
+    if (!applied) return json({ error: 'Pivot could not be applied' }, 409);
     return json({ ok: true, message: 'Pivot approved and applied.' });
   }
 

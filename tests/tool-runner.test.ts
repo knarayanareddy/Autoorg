@@ -140,6 +140,37 @@ describe('evidence privacy', () => {
   });
 });
 
+describe('policy-mandated approval', () => {
+  it('holds a require_approval action without executing the tool', async () => {
+    const { PolicyEngine } = await import('../src/runtime/policy-engine.ts');
+    const keys = ['FEATURE_POLICY_ENGINE', 'FEATURE_TOOL_USE', 'FEATURE_UNSAFE_ACTION_DETECTOR', 'FEATURE_CONSTITUTION_LOCK'];
+    const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    process.env.FEATURE_POLICY_ENGINE = '1';
+    process.env.FEATURE_TOOL_USE = '0';
+    process.env.FEATURE_UNSAFE_ACTION_DETECTOR = '0';
+    process.env.FEATURE_CONSTITUTION_LOCK = '1';
+    const before = executionCount();
+    try {
+      new PolicyEngine(RUN_ID).seedDefaults();
+      // CEO EXECUTE defaults to require_approval = 1.
+      await expect(runner.run('web.fetch', { url: 'https://93.184.216.34/' }, {
+        runId: RUN_ID, cycleNumber: 99, role: 'CEO', taskId: undefined,
+      })).rejects.toThrow(/requires approval/i);
+      expect(executionCount()).toBe(before);
+      const db = getDb();
+      const row = db.query(`SELECT status, approval_id FROM action_ledger WHERE run_id = ? AND cycle_number = 99 AND target_ref = 'web.fetch' ORDER BY created_at DESC LIMIT 1`).get(RUN_ID) as { status: string; approval_id: string } | null;
+      const approval = row?.approval_id
+        ? db.query(`SELECT status FROM approvals WHERE id = ?`).get(row.approval_id) as { status: string } | null
+        : null;
+      db.close();
+      expect(row?.status).toBe('pending_approval');
+      expect(approval?.status).toBe('pending');
+    } finally {
+      for (const key of keys) { if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key]; }
+    }
+  });
+});
+
 describe('tool audit hashes', () => {
   it('retains hashes without storing raw tool input or output', async () => {
     const { PolicyEngine } = await import('../src/runtime/policy-engine.ts');

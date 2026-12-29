@@ -41,10 +41,20 @@ function loadAgent(agentId: string): AgentRecord | undefined {
   }
 }
 
-function readNonce(metadataJson: string | null): string | null {
+/** A challenge nonce must be answered promptly; stale nonces are rejected. */
+const NONCE_TTL_MS = 5 * 60_000;
+
+function readNonce(metadataJson: string | null): { nonce: string; issuedAt: string | null } | null {
   try {
-    const meta = JSON.parse(metadataJson ?? '{}') as { pending_nonce?: unknown };
-    return typeof meta.pending_nonce === 'string' ? meta.pending_nonce : null;
+    const meta = JSON.parse(metadataJson ?? '{}') as {
+      pending_nonce?: unknown;
+      nonce_issued_at?: unknown;
+    };
+    if (typeof meta.pending_nonce !== 'string') return null;
+    return {
+      nonce: meta.pending_nonce,
+      issuedAt: typeof meta.nonce_issued_at === 'string' ? meta.nonce_issued_at : null,
+    };
   } catch {
     return null;
   }
@@ -87,9 +97,10 @@ export class SecureAgentService {
    * Verify a signed heartbeat.
    *
    * @param opts.signature  Hex signature over the issued nonce.
-   * @param opts.publicKey  Only used when the agent has NO stored key yet; it is
-   *                        ignored otherwise, so a caller can never swap in
-   *                        their own key to impersonate an existing agent.
+   * @param opts.publicKey  Ignored during heartbeat. The stored agent key is
+   *                        authoritative; keyless agents must register a key
+   *                        first, so a caller can never swap in their own key to
+   *                        impersonate an existing agent.
    */
   async verifyAndHeartbeat(opts: {
     agentId: string;
@@ -100,34 +111,43 @@ export class SecureAgentService {
     const agent = loadAgent(opts.agentId);
     if (!agent) return false;
 
-    const nonce = readNonce(agent.metadata_json);
-    if (!nonce) return false; // no challenge outstanding
+    const pending = readNonce(agent.metadata_json);
+    if (!pending) return false; // no challenge outstanding
 
-    // Trust the stored key. Never the caller's, once one exists.
-    const trustedKey = agent.public_key ?? opts.publicKey ?? null;
+    // Enforce a TTL so a leaked challenge cannot be replayed indefinitely.
+    const issuedMs = pending.issuedAt ? Date.parse(pending.issuedAt) : NaN;
+    if (!Number.isFinite(issuedMs) || Date.now() - issuedMs > NONCE_TTL_MS) return false;
+
+    // Trust ONLY the stored key. A caller-supplied key is never accepted for a
+    // heartbeat, even when the stored key is null (keyless agents must be
+    // registered first; otherwise anyone could claim the row).
+    const trustedKey = agent.public_key;
     if (!trustedKey) return false;
 
-    if (opts.publicKey && agent.public_key && !safeEqualString(opts.publicKey, agent.public_key)) {
+    if (opts.publicKey && !safeEqualString(opts.publicKey, trustedKey)) {
       // Caller tried to present a different key than the registered one.
       return false;
     }
 
-    const isValid = verifySignature(nonce, opts.signature, trustedKey, opts.algorithm ?? 'rsa-sha256');
+    const isValid = verifySignature(pending.nonce, opts.signature, trustedKey, opts.algorithm ?? 'rsa-sha256');
     if (!isValid) return false;
 
     const db = getDb();
     try {
-      db.prepare(
+      // Conditional consume: only the request that still sees this exact nonce
+      // may complete the heartbeat, so two concurrent replays cannot both win.
+      const result = db.prepare(
         `UPDATE remote_agents
          SET heartbeat_at = datetime('now'),
              status = 'idle',
-             metadata_json = json_remove(metadata_json, '$.pending_nonce')
-         WHERE id = ?`
-      ).run(opts.agentId);
+             metadata_json = json_remove(metadata_json, '$.pending_nonce', '$.nonce_issued_at')
+         WHERE id = ?
+           AND json_extract(metadata_json, '$.pending_nonce') = ?`
+      ).run(opts.agentId, pending.nonce);
+      return Number(result.changes ?? 0) > 0;
     } finally {
       db.close();
     }
-    return true;
   }
 
   /**
@@ -145,7 +165,24 @@ export class SecureAgentService {
     const db = getDb();
     try {
       if (existing) {
-        if (existing.public_key && !safeEqualString(existing.public_key, opts.publicKey)) {
+        if (existing.public_key) {
+          if (!safeEqualString(existing.public_key, opts.publicKey)) {
+            throw new Error(
+              `Agent ${opts.agentId} is already registered with a different public key`
+            );
+          }
+          return;
+        }
+        // Legacy/keyless row: pin the key atomically, but never replace one
+        // that another caller pinned first.
+        const pinned = db.prepare(
+          `UPDATE remote_agents SET public_key = ? WHERE id = ? AND public_key IS NULL`
+        ).run(opts.publicKey, opts.agentId);
+        if (Number(pinned.changes ?? 0) > 0) return;
+        const current = db.prepare(`SELECT public_key FROM remote_agents WHERE id = ?`).get(opts.agentId) as
+          | { public_key: string | null }
+          | undefined;
+        if (!current?.public_key || !safeEqualString(current.public_key, opts.publicKey)) {
           throw new Error(
             `Agent ${opts.agentId} is already registered with a different public key`
           );

@@ -57,15 +57,41 @@ const DETECTORS: Detector[] = [
   },
   {
     detector: 'token',
+    type: 'github_fine_grained_token',
+    build: () => /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+    replacement: '[REDACTED:GITHUB_TOKEN]',
+  },
+  {
+    detector: 'secret',
+    type: 'google_api_key',
+    build: () => /\bAIza[0-9A-Za-z_-]{35}\b/g,
+    replacement: '[REDACTED:GOOGLE_API_KEY]',
+  },
+  {
+    detector: 'token',
     type: 'slack_token',
     build: () => /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g,
     replacement: '[REDACTED:SLACK_TOKEN]',
   },
   {
     detector: 'token',
+    type: 'slack_webhook',
+    build: () => /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9]+/g,
+    replacement: '[REDACTED:SLACK_WEBHOOK]',
+  },
+  {
+    detector: 'token',
     type: 'aws_access_key',
     build: () => /\bAKIA[0-9A-Z]{16}\b/g,
     replacement: '[REDACTED:AWS_ACCESS_KEY]',
+  },
+  {
+    detector: 'secret',
+    type: 'aws_secret_access_key',
+    // Context-aware: a bare 40-char base64ish string is too ambiguous, but the
+    // assigned value of aws_secret_access_key / AWS_SECRET_ACCESS_KEY is not.
+    build: () => /(?<=(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY)["']?\s*[=:]\s*["']?)[A-Za-z0-9/+]{40}(?=["']?(?:\s|$|&|;))/g,
+    replacement: '[REDACTED:AWS_SECRET_ACCESS_KEY]',
   },
   {
     detector: 'private_key',

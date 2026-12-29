@@ -23,8 +23,8 @@ const COMMAND_DENYLIST: Array<{ label: string; pattern: RegExp }> = [
   { label: 'privilege escalation (doas)',  pattern: /(^|[\s;&|(`])doas(\s|$)/ },
   { label: 'privilege escalation (pkexec)',pattern: /(^|[\s;&|(`])pkexec(\s|$)/ },
   {
-    label: 'recursive delete of system/home paths',
-    pattern: /\brm\s+(?:-{1,2}[A-Za-z-]+\s+)*(?:\/(?:etc|var|usr|bin|boot|root|home|srv|opt|lib|proc|sys|dev)(?:\/\S*)?|~(?:\/\S*)?|\$HOME(?:\/\S*)?|\/|\*|\.)(?=\s|$|;|&)/,
+    label: 'recursive delete of system/home/parent paths',
+    pattern: /\brm\s+(?:-{1,2}[A-Za-z-]+\s+)*(?:\/(?:etc|var|usr|bin|boot|root|home|srv|opt|lib|proc|sys|dev)(?:\/\S*)?|~(?:\/\S*)?|\$HOME(?:\/\S*)?|\/\*?|\*|\.|\.\.(?:\/\S*)?)(?=\s|$|;|&)/,
   },
   { label: 'disk formatter (mkfs)',        pattern: /\bmkfs(\.\w+)?(\s|$)/ },
   { label: 'raw device write (dd)',        pattern: /\bdd\s+[^;&|]*\bof=\/dev\// },
@@ -43,8 +43,10 @@ const COMMAND_DENYLIST: Array<{ label: string; pattern: RegExp }> = [
 
 /** Returns a human-readable denial reason, or null when the command may run. */
 export function findDeniedCommand(command: string): string | null {
+  // Strip simple quote pairs so `rm -rf "/"` and `cat ".env"` are caught too.
+  const normalized = command.replace(/['"]/g, '');
   for (const { label, pattern } of COMMAND_DENYLIST) {
-    if (pattern.test(command)) {
+    if (pattern.test(command) || pattern.test(normalized)) {
       return `blocked by command denylist: ${label}`;
     }
   }

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { createHash, createSign, createVerify } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { nanoid } from 'nanoid';
 import { getDb } from '@/db/migrate.js';
 
@@ -29,8 +29,18 @@ export function assertSigningConfigured(): void {
   signingSecret();
 }
 
+/**
+ * Keyed signature (HMAC-SHA256) over the content digest. The previous
+ * construction was `sha256(digest + secret)`, a plain hash vulnerable to
+ * length-extension and key-recovery attacks.
+ */
 function signDigest(digest: string): string {
-  return createHash('sha256').update(digest + signingSecret()).digest('hex');
+  return createHmac('sha256', signingSecret()).update(digest).digest('hex');
+}
+
+function safeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
 export class ArtifactSigner {
@@ -69,28 +79,42 @@ export class ArtifactSigner {
     return { sha256: digest, signature };
   }
 
-  async verifyFile(artifactPath: string) {
+  /**
+   * Verify a file against its latest manifest. Pass `runId` to scope the
+   * lookup to a single run so a manifest from another run cannot be used.
+   */
+  async verifyFile(artifactPath: string, runId?: string) {
     const buf = await readFile(artifactPath);
     const digest = sha256(buf);
 
     const db = getDb();
-    const row = db.prepare(`
-      SELECT sha256, signature
-      FROM artifact_manifests
-      WHERE artifact_path = ?
-      ORDER BY created_at DESC
-      LIMIT 1
-    `).get(artifactPath) as
+    const row = (runId
+      ? db.prepare(`
+          SELECT sha256, signature
+          FROM artifact_manifests
+          WHERE artifact_path = ? AND run_id = ?
+          ORDER BY created_at DESC, rowid DESC
+          LIMIT 1
+        `).get(artifactPath, runId)
+      : db.prepare(`
+          SELECT sha256, signature
+          FROM artifact_manifests
+          WHERE artifact_path = ?
+          ORDER BY created_at DESC, rowid DESC
+          LIMIT 1
+        `).get(artifactPath)) as
       | { sha256: string; signature: string }
       | undefined;
     db.close();
 
     if (!row) return { ok: false, reason: 'No manifest found' };
 
-    const valid = row.sha256 === digest && row.signature === signDigest(digest);
+    const digestMatches = safeEqualHex(row.sha256, digest);
+    const signatureMatches = safeEqualHex(row.signature, signDigest(digest));
+    const valid = digestMatches && signatureMatches;
     return {
       ok: valid,
-      reason: valid ? 'verified' : 'digest mismatch'
+      reason: valid ? 'verified' : !digestMatches ? 'digest mismatch' : 'signature mismatch'
     };
   }
 

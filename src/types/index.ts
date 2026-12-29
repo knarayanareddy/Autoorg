@@ -16,8 +16,7 @@ export type ApprovalType =
   | 'commit' 
   | 'merge' 
   | 'daemon_action' 
-  | 'job' 
-  | 'self_improvement';
+  | 'job';
 
 export type LLMProvider = 
   | 'anthropic'

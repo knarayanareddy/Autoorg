@@ -2,8 +2,8 @@
 
 ## Requirements
 
-- [Bun](https://bun.sh) **1.1+** (the project uses `bun:sqlite` and `Bun.serve`;
-  Node will not run it).
+- [Bun](https://bun.sh) **1.4.4+** (the project uses `bun:sqlite` and `Bun.serve`;
+  Node will not run it). CI pins Bun 1.4.4.
 - Optional: [Ollama](https://ollama.ai) for local inference.
 
 ## Setup
@@ -27,10 +27,14 @@ CI runs exactly these steps, so run them locally to avoid a red build:
 bun run typecheck          # tsc --noEmit
 bun run db:migrate         # must succeed on an empty database
 bun run db:migrate         # must be a no-op the second time
+bun run db:migrate --verify
 bun run test:ci            # bun test tests/
 bun run build              # bun build of the CLI + API
 bun run lint
 bun run security           # secret / artifact / route-auth scan
+bun run audit              # fail on high/critical dependency advisories
+# Dashboard job in CI:
+(cd web && bun install --frozen-lockfile && bun run ../scripts/ci/dependency-audit.ts && bun run build)
 ```
 
 ## Commit messages

@@ -253,13 +253,16 @@ controlled and encrypted at rest as defense in depth.
 
 ### Development
 ```bash
-bun run typecheck   # tsc --noEmit
-bun run test:ci     # unit tests
-bun run build       # bundle CLI + API
+bun run typecheck          # tsc --noEmit
+bun run db:migrate         # create/upgrade the local database
+bun run db:migrate --verify
+bun run test:ci            # unit tests
+bun run build              # bundle CLI + API
 bun run lint
-bun run security    # secrets, tracked build output, route-auth checks
-bun run audit       # root dependencies; also audit web/ separately in CI
-bun run api         # dashboard API on :3001
+bun run security           # secrets, tracked build output, route-auth checks
+bun run audit              # root dependencies; also audit web/ separately in CI
+bun run api                # dashboard API on :3001
+bun run smoke              # authenticated smoke test against :3001
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the schema-change and testing

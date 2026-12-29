@@ -22,7 +22,8 @@ const ROLE_COLORS: Record<string, string> = {
 };
 
 export function CostBreakdown({ data }: CostBreakdownProps) {
-  const totalCost = data.reduce((s, d) => s + d.total_cost, 0);
+  const entries = Array.isArray(data) ? data : [];
+  const totalCost = entries.reduce((s, d) => s + (Number(d.total_cost) || 0), 0);
 
   return (
     <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
@@ -31,17 +32,18 @@ export function CostBreakdown({ data }: CostBreakdownProps) {
         <span className="ml-2 text-cyan-400">${totalCost.toFixed(4)} total</span>
       </h3>
 
-      {data.length === 0
+      {entries.length === 0
         ? <p className="text-gray-600 text-sm">No cost data yet</p>
         : (
           <div className="space-y-2">
-            {data.map(entry => {
-              const pct = totalCost > 0 ? (entry.total_cost / totalCost) * 100 : 0;
+            {entries.map(entry => {
+              const cost = Number(entry.total_cost) || 0;
+              const pct = totalCost > 0 ? (cost / totalCost) * 100 : 0;
               return (
                 <div key={entry.agent_role}>
                   <div className="flex justify-between text-xs text-gray-400 mb-1">
                     <span>{entry.agent_role}</span>
-                    <span>${entry.total_cost.toFixed(5)} ({pct.toFixed(0)}%)</span>
+                    <span>${cost.toFixed(5)} ({pct.toFixed(0)}%)</span>
                   </div>
                   <div className="w-full bg-gray-800 rounded-full h-1.5">
                     <div
@@ -50,7 +52,7 @@ export function CostBreakdown({ data }: CostBreakdownProps) {
                     />
                   </div>
                   <div className="text-xs text-gray-600 mt-0.5">
-                    {entry.total_tokens.toLocaleString()} tokens · {entry.exec_count} calls
+                    {(Number(entry.total_tokens) || 0).toLocaleString()} tokens · {entry.exec_count ?? 0} calls
                   </div>
                 </div>
               );

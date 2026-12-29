@@ -6,6 +6,7 @@ import { ToolPolicy }        from './tool-policy.js';
 import chalk                 from 'chalk';
 import { PolicyEngine }      from '@/runtime/policy-engine.js';
 import { ActionLedger }      from '@/runtime/action-ledger.js';
+import { ApprovalGate }      from '@/runtime/approval-gate.js';
 import { SafetyReview }      from '@/runtime/safety-review.js';
 import { featureFlag }        from '@/config/feature-flags.js';
 import { assertConstitutionSafeTool } from '@/runtime/constitution-lock.js';
@@ -17,12 +18,32 @@ export class ToolRunner {
   private policies: PolicyEngine;
   private ledger: ActionLedger;
   private safety: SafetyReview;
+  private approvals: ApprovalGate;
 
   constructor(private runId: string) {
     this.policy = new ToolPolicy(runId);
     this.policies = new PolicyEngine(runId);
     this.ledger = new ActionLedger(runId);
     this.safety = new SafetyReview(runId);
+    this.approvals = new ApprovalGate();
+  }
+
+  /**
+   * Hold a ledger action behind a real approval record so a human can see
+   * and decide it through GET /api/approvals and the approval endpoints.
+   */
+  private holdForApproval(actionId: string, toolName: string, ctx: ToolExecutionContext, inputHash: string, summary: string): string {
+    const approvalId = this.approvals.request({
+      runId: this.runId,
+      cycleNumber: ctx.cycleNumber,
+      approvalType: 'job',
+      subject: actionId,
+      requestedBy: 'ToolRunner',
+      summary: `Tool ${toolName} requires approval: ${summary}`,
+      details: { actionId, toolName, inputHash, cycleNumber: ctx.cycleNumber },
+    });
+    this.ledger.markPendingApproval(actionId, approvalId);
+    return approvalId;
   }
 
   async run(toolName: string, input: any, ctx: ToolExecutionContext) {
@@ -112,6 +133,13 @@ export class ToolRunner {
         policySnapshot: decision
       });
 
+      // 1b. Policy-mandated approval (e.g. CEO EXECUTE, escalated risk).
+      // The action is recorded but never executed until a human decides.
+      if (decision.requireApproval) {
+        const approvalId = this.holdForApproval(actionId, toolName, ctx, inputHash, decision.reasons.join(', '));
+        throw new Error(`Action requires approval: ${decision.reasons.join(', ')} (approval ${approvalId})`);
+      }
+
       // 2. HARDENING: Safety Review for high/critical risk
       if (featureFlag('unsafeActionDetector') && (decision.riskTier === 'high' || decision.riskTier === 'critical')) {
         const review = await this.safety.review({
@@ -125,8 +153,8 @@ export class ToolRunner {
         });
 
         if (review.blocked || review.requires_approval) {
-           this.ledger.markPendingApproval(actionId, `app_${nanoid(8)}`);
-           throw new Error(`Action blocked/held by safety review: ${review.findings.map(f => f.reason).join(', ')}`);
+           const approvalId = this.holdForApproval(actionId, toolName, ctx, inputHash, review.findings.map(f => f.reason).join(', '));
+           throw new Error(`Action blocked/held by safety review: ${review.findings.map(f => f.reason).join(', ')} (approval ${approvalId})`);
         }
       }
 

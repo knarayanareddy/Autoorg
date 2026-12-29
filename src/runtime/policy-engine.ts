@@ -27,6 +27,21 @@ export interface PolicyDecision {
   reasons: string[];
 }
 
+/**
+ * Returns null when a selector does not match the target. A trailing `*` is
+ * the only wildcard; every other selector is an exact match (the old code
+ * treated every selector as a prefix, so `web.fetch` also matched
+ * `web.fetch-admin`).
+ */
+function selectorSpecificity(selector: string, targetRef: string): { exact: number; prefixLength: number } | null {
+  if (selector === '*') return { exact: 0, prefixLength: 0 };
+  if (selector.endsWith('*')) {
+    const prefix = selector.slice(0, -1);
+    return targetRef.startsWith(prefix) ? { exact: 0, prefixLength: prefix.length } : null;
+  }
+  return selector === targetRef ? { exact: 1, prefixLength: targetRef.length } : null;
+}
+
 export class PolicyEngine {
   private risks = new RiskEngine();
 
@@ -82,13 +97,13 @@ export class PolicyEngine {
 
     const db = getDb();
     const rows = db.prepare(`
-      SELECT *
+      SELECT rowid AS row_order, *
       FROM action_policies
       WHERE run_id = ?
         AND (role = ? OR role = '*')
         AND action_class = ?
         AND (team_id = ? OR team_id IS NULL)
-      ORDER BY CASE WHEN role = '*' THEN 1 ELSE 0 END, created_at DESC
+      ORDER BY created_at DESC, rowid DESC
     `).all(
       this.runId,
       intent.role,
@@ -97,11 +112,24 @@ export class PolicyEngine {
     ) as Array<any>;
     db.close();
 
-    const rule = rows.find(row =>
-      row.target_selector === '*' ||
-      row.target_selector === intent.targetRef ||
-      intent.targetRef.startsWith(row.target_selector.replace(/\*$/, ''))
-    );
+    // Match every candidate rule, then pick the most specific one:
+    // exact role > wildcard role, exact team > any team, exact target >
+    // wildcard target, longer wildcard prefix > shorter, newer > older.
+    const matches = rows
+      .map((row, index) => ({ row, index, specificity: selectorSpecificity(row.target_selector, intent.targetRef) }))
+      .filter(candidate => candidate.specificity !== null)
+      .sort((a, b) => {
+        const roleRank = (b.row.role === intent.role ? 1 : 0) - (a.row.role === intent.role ? 1 : 0);
+        if (roleRank !== 0) return roleRank;
+        const teamRank = (b.row.team_id !== null ? 1 : 0) - (a.row.team_id !== null ? 1 : 0);
+        if (teamRank !== 0) return teamRank;
+        const targetRank = b.specificity!.exact - a.specificity!.exact;
+        if (targetRank !== 0) return targetRank;
+        const prefixRank = b.specificity!.prefixLength - a.specificity!.prefixLength;
+        if (prefixRank !== 0) return prefixRank;
+        return a.index - b.index; // rows are already newest-first
+      });
+    const rule = matches[0]?.row;
 
     if (!rule) {
       return {

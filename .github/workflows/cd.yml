@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   AUTOORG_DB_PATH: /tmp/autoorg-cd-${{ github.run_id }}.db
   DB_PATH: /tmp/autoorg-cd-${{ github.run_id }}.db
@@ -12,24 +15,40 @@ jobs:
   verify-local:
     name: Verify release locally (no deployment)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-autoorg
         with:
           build-web: 'true'
+
+      - name: Verify release gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run typecheck
+          bun run test:ci
+          bun run build
+          bun run lint
+          bun run security
+          bun run audit
+
       - name: Run migrations
         uses: ./.github/actions/run-migrations
+
       - name: Create temporary API key
         shell: bash
         run: |
           key="$(openssl rand -hex 32)"
           echo "::add-mask::$key"
           echo "AUTOORG_API_KEY=$key" >> "$GITHUB_ENV"
+
       - name: Authenticated local health check
         uses: ./.github/actions/health-check
         with:
           api-url: http://localhost:3001
           start-local: 'true'
+
       - name: Authenticated local smoke test
         run: bun run scripts/ci/smoke-test.ts
         env:
@@ -40,10 +59,14 @@ jobs:
     needs: verify-local
     if: ${{ vars.AUTOORG_ENABLE_STAGING_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: staging
+    concurrency:
+      group: deploy-staging-${{ github.ref }}
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
       - name: Deploy reviewed release over pinned SSH

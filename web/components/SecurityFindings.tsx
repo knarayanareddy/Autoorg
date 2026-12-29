@@ -21,9 +21,10 @@ export function SecurityFindings({ runId }: { runId?: string }) {
   const fetchFindings = async () => {
     if (!runId) return;
     try {
-      const res = await apiFetch(`/api/security/findings?runId=${runId}`);
+      const res = await apiFetch(`/api/security/findings?runId=${encodeURIComponent(runId)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setFindings(data);
+      setFindings(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to fetch security findings:', err);
     } finally {
@@ -67,17 +68,17 @@ export function SecurityFindings({ runId }: { runId?: string }) {
                   }`}>
                     {f.severity}
                   </span>
-                  <span className="text-xs font-bold text-white uppercase tracking-tight">{f.category.replace('_', ' ')}</span>
+                  <span className="text-xs font-bold text-white uppercase tracking-tight">{(f.category ?? 'unknown').replace('_', ' ')}</span>
                 </div>
                 <span className="text-[9px] text-gray-500 font-mono">
-                  {new Date(f.created_at).toLocaleTimeString()}
+                  {f.created_at ? new Date(f.created_at).toLocaleTimeString() : '—'}
                 </span>
               </div>
               <p className="text-[11px] text-gray-300 mb-2">{f.summary}</p>
               
               {f.details_json && (
                 <div className="bg-black/40 rounded p-2 text-[10px] font-mono text-red-200/70 border border-red-500/10">
-                   {JSON.parse(f.details_json).reason}
+                   {(() => { try { return JSON.parse(f.details_json)?.reason ?? f.details_json; } catch { return f.details_json; } })()}
                 </div>
               )}
             </div>

@@ -35,13 +35,13 @@ class AutoOrgClient:
 
     def list_workspaces(self) -> List[Dict]:
         """Lists all workspaces accessible by the tenant."""
-        return self._request("GET", "/api/workspaces")
+        return self._request("GET", "/api/platform/workspaces")
 
-    def create_workspace(self, slug: str, display_name: str, isolation_mode: str = 'git') -> Dict:
+    def create_workspace(self, slug: str, display_name: str, isolation_mode: str = 'directory') -> Dict:
         """Creates a new isolated workspace."""
         data = {
             "slug": slug,
             "displayName": display_name,
             "isolationMode": isolation_mode
         }
-        return self._request("POST", "/api/workspaces", json_data=data)
+        return self._request("POST", "/api/platform/workspaces", json_data=data)

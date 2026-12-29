@@ -11,9 +11,10 @@ export default function SwarmDashboard() {
 
   useEffect(() => {
     const fetchData = () => {
-      apiFetch('/api/swarm/graph').then(res => res.json()).then(setGraph);
-      apiFetch('/api/swarm/wallets').then(res => res.json()).then(setWallets);
-      apiFetch('/api/swarm/registry').then(res => res.json()).then(setServices);
+      const getJson = (url: string) => apiFetch(url).then(res => (res.ok ? res.json() : null)).catch(() => null);
+      getJson('/api/swarm/graph').then(data => setGraph(data && typeof data === 'object' ? data : { contracts: [], messages: [] }));
+      getJson('/api/swarm/wallets').then(data => setWallets(Array.isArray(data) ? data : []));
+      getJson('/api/swarm/registry').then(data => setServices(Array.isArray(data) ? data : []));
     };
     fetchData();
     const interval = setInterval(fetchData, 5000);
@@ -36,13 +37,13 @@ export default function SwarmDashboard() {
               {wallets.map(w => (
                 <div key={w.id} className="p-4 rounded-2xl bg-black/40 border border-white/5 flex justify-between items-center">
                   <div>
-                    <h3 className="text-sm font-bold text-white truncate max-w-[150px]">{w.mission_summary.slice(0, 40)}...</h3>
+                    <h3 className="text-sm font-bold text-white truncate max-w-[150px]">{(typeof w.mission_summary === 'string' && w.mission_summary ? w.mission_summary : 'Untitled run').slice(0, 40)}...</h3>
                     <p className="text-[10px] text-gray-500 font-mono mt-1">{w.run_id}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-lg font-bold text-cyan-400">§{w.balance_credits.toFixed(1)}</p>
-                    <p className={`text-[10px] font-bold uppercase ${w.total_earned > w.total_spent ? 'text-green-500' : 'text-orange-500'}`}>
-                      {w.total_earned > w.total_spent ? 'Profit' : 'Deficit'}
+                    <p className="text-lg font-bold text-cyan-400">§{(Number(w.balance_credits) || 0).toFixed(1)}</p>
+                    <p className={`text-[10px] font-bold uppercase ${(Number(w.total_earned) || 0) > (Number(w.total_spent) || 0) ? 'text-green-500' : 'text-orange-500'}`}>
+                      {(Number(w.total_earned) || 0) > (Number(w.total_spent) || 0) ? 'Profit' : 'Deficit'}
                     </p>
                   </div>
                 </div>
@@ -124,8 +125,8 @@ export default function SwarmDashboard() {
              <div className="max-h-[300px] overflow-y-auto font-mono text-[11px] p-6 space-y-2">
                 {graph?.messages?.map((m: any) => (
                   <div key={m.id} className="flex gap-4 border-l border-white/5 pl-4">
-                    <span className="text-gray-500 shrink-0">[{new Date(m.created_at).toLocaleTimeString()}]</span>
-                    <span className="text-cyan-500 whitespace-nowrap">{m.sender_run_id.slice(0, 8)} ➔ {m.receiver_run_id.slice(0, 8)}:</span>
+                    <span className="text-gray-500 shrink-0">[{m.created_at ? new Date(m.created_at).toLocaleTimeString() : '—'}]</span>
+                    <span className="text-cyan-500 whitespace-nowrap">{String(m.sender_run_id ?? 'unknown').slice(0, 8)} ➔ {String(m.receiver_run_id ?? 'unknown').slice(0, 8)}:</span>
                     <span className="text-gray-300 truncate">{JSON.stringify(m.payload_json)}</span>
                   </div>
                 ))}

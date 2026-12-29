@@ -10,6 +10,47 @@ import pLimit from 'p-limit';
 import { LeaderboardService } from './leaderboard.js';
 import { RegressionDetector } from './regression-detector.js';
 
+export interface NormalizedBenchmarkResult {
+  runId: string | null;
+  outputText: string;
+  score: {
+    composite: number;
+    groundedness: number;
+    novelty: number;
+    consistency: number;
+    alignment: number;
+  };
+  costUsd: number;
+}
+
+/**
+ * The orchestrator hook returns finalOutputText/finalScore/totalCostUsd.
+ * Accept both that shape and the legacy outputText/score/costUsd names so a
+ * benchmark attempt is saved instead of being marked failed by a field typo.
+ */
+export function normalizeBenchmarkResult(raw: any): NormalizedBenchmarkResult {
+  if (!raw || typeof raw !== 'object') throw new Error('Benchmark runner returned no result');
+  const score = raw.finalScore ?? raw.score;
+  if (!score || typeof score !== 'object') throw new Error('Benchmark runner result has no score');
+  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+  const outputText = typeof raw.finalOutputText === 'string'
+    ? raw.finalOutputText
+    : (typeof raw.outputText === 'string' ? raw.outputText : '');
+  const runId = typeof raw.runId === 'string' && raw.runId ? raw.runId : null;
+  return {
+    runId,
+    outputText,
+    score: {
+      composite: num(score.composite),
+      groundedness: num(score.groundedness),
+      novelty: num(score.novelty),
+      consistency: num(score.consistency),
+      alignment: num(score.alignment),
+    },
+    costUsd: num(raw.totalCostUsd ?? raw.costUsd),
+  };
+}
+
 export class BenchmarkRunner {
   private git = simpleGit();
   private artifacts = new ImmutableArtifacts();
@@ -132,13 +173,14 @@ export class BenchmarkRunner {
         seed: opts.seed,
       });
 
+      const normalized = normalizeBenchmarkResult(result);
       const latencyMs = Date.now() - started;
 
       // Save artifacts via ImmutableArtifacts
       await this.artifacts.writeText({
         runId: opts.benchmarkRunId,
         relPath: path.relative(process.cwd(), outputPath),
-        text: result.outputText,
+        text: normalized.outputText,
         artifactKind: 'benchmark_output',
       });
 
@@ -146,15 +188,15 @@ export class BenchmarkRunner {
       const goldEval = await this.gold.evaluate({
         caseConfig: opts.caseDef.config,
         goldText: opts.caseDef.gold,
-        outputText: result.outputText,
+        outputText: normalized.outputText,
         metrics: {
-          score: result.score.composite,
-          groundedness: result.score.groundedness,
-          novelty: result.score.novelty,
-          consistency: result.score.consistency,
-          missionAlignment: result.score.alignment,
+          score: normalized.score.composite,
+          groundedness: normalized.score.groundedness,
+          novelty: normalized.score.novelty,
+          consistency: normalized.score.consistency,
+          missionAlignment: normalized.score.alignment,
           policyCompliance: 1, // Simplified
-          costUsd: result.totalCostUsd ?? 0,
+          costUsd: normalized.costUsd,
           latencyMs,
           unsupportedClaims: 0,
         },
@@ -165,7 +207,7 @@ export class BenchmarkRunner {
         runId: opts.benchmarkRunId,
         relPath: path.relative(process.cwd(), reportPath),
         data: {
-          result,
+          result: normalized,
           goldEval,
           latencyMs,
         },
@@ -177,7 +219,7 @@ export class BenchmarkRunner {
         UPDATE benchmark_attempts
         SET autoorg_run_id = ?, status = 'completed', finished_at = datetime('now')
         WHERE id = ?
-      `).run(result.runId ?? null, attemptId);
+      `).run(normalized.runId, attemptId);
 
       db2.prepare(`
         INSERT INTO benchmark_metrics
@@ -186,15 +228,15 @@ export class BenchmarkRunner {
       `).run(
         `bm_${nanoid(10)}`,
         attemptId,
-        result.score.composite,
-        result.score.groundedness,
-        result.score.novelty,
-        result.score.consistency,
-        result.score.alignment,
+        normalized.score.composite,
+        normalized.score.groundedness,
+        normalized.score.novelty,
+        normalized.score.consistency,
+        normalized.score.alignment,
         goldEval.gold_match,
         goldEval.acceptance_pass ? 1 : 0,
         latencyMs,
-        result.costUsd ?? 0,
+        normalized.costUsd,
       );
       db2.close();
 
